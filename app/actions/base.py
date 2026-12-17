@@ -53,7 +53,6 @@ def action(*type_names: str) -> Callable[[Executor], Executor]:
 
 # Jenis step yang belum dikerjakan, beserta fasenya (untuk pesan error yang jelas).
 PLANNED_PHASE: dict[str, str] = {
-    **{t: "Fase 5" for t in ("open_app", "focus_window", "maximize_window", "close_window")},
     **{t: "Fase 6" for t in ("excel_open", "excel_read_cell", "excel_write_cell",
                              "excel_for_each_row", "excel_find_row", "excel_append_row",
                              "excel_save")},
@@ -74,4 +73,4 @@ def get_executor(type_name: str) -> Executor:
 
 def load_all_actions() -> None:
     """Impor semua modul aksi supaya terdaftar di EXECUTORS."""
-    from app.actions import image, keyboard, mouse, ocr, wait  # noqa: F401
+    from app.actions import image, keyboard, mouse, ocr, wait, window  # noqa: F401

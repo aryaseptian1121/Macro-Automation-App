@@ -27,6 +27,8 @@ except OSError:  # pragma: no cover - Windows < 8.1
 
 GA_ROOT = 2
 SW_RESTORE = 9
+SW_MAXIMIZE = 3
+WM_CLOSE = 0x0010
 DWMWA_CLOAKED = 14
 MDT_EFFECTIVE_DPI = 0
 MONITORINFOF_PRIMARY = 1
@@ -79,6 +81,9 @@ user32.MonitorFromPoint.restype = wintypes.HMONITOR
 user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
                                 ctypes.c_int, ctypes.c_int, wintypes.UINT]
 user32.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_void_p]
+user32.IsZoomed.argtypes = [wintypes.HWND]
+user32.IsHungAppWindow.argtypes = [wintypes.HWND]
+user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p,
                                          wintypes.DWORD]
 
@@ -237,6 +242,38 @@ def focus_window(hwnd: int, timeout_s: float = 1.5) -> bool:
             return True
         if time.monotonic() >= deadline:
             return False
+
+
+def is_window(hwnd: int) -> bool:
+    """Jendela masih ada dan terlihat."""
+    return bool(hwnd) and bool(user32.IsWindow(hwnd)) and bool(user32.IsWindowVisible(hwnd))
+
+
+def is_maximized(hwnd: int) -> bool:
+    return bool(hwnd) and bool(user32.IsZoomed(hwnd))
+
+
+def is_minimized(hwnd: int) -> bool:
+    return bool(hwnd) and bool(user32.IsIconic(hwnd))
+
+
+def is_hung(hwnd: int) -> bool:
+    """True jika jendela tidak merespons (Windows menandainya "Not Responding")."""
+    return bool(hwnd) and bool(user32.IsHungAppWindow(hwnd))
+
+
+def maximize_window(hwnd: int) -> bool:
+    if not hwnd or not user32.IsWindow(hwnd):
+        return False
+    user32.ShowWindow(hwnd, SW_MAXIMIZE)
+    return True
+
+
+def close_window(hwnd: int) -> bool:
+    """Minta jendela menutup diri (seperti klik tombol X)."""
+    if not hwnd or not user32.IsWindow(hwnd):
+        return False
+    return bool(user32.PostMessageW(hwnd, WM_CLOSE, 0, 0))
 
 
 # ------------------------------------------------------------- layar & kursor

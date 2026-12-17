@@ -18,7 +18,7 @@ Masih dalam pengembangan. Fase yang sudah selesai:
 - [x] **Fase 2:** rekam dan playback mouse dan keyboard, STOP DARURAT F12, DPI awareness.
 - [x] **Fase 3:** overlay picker, locator UIA dan template gambar.
 - [x] **Fase 4:** OCR dan semua step tunggu.
-- [ ] Fase 5: buka aplikasi dan kontrol jendela.
+- [x] **Fase 5:** buka aplikasi dan kontrol jendela.
 - [ ] Fase 6: Excel dan loop per baris.
 - [ ] Fase 7: logika, penanganan error, laporan hasil.
 - [ ] Fase 8: build `.exe` dengan PyInstaller dan panduan pengguna.
@@ -38,6 +38,8 @@ Masih dalam pengembangan. Fase yang sudah selesai:
 - OCR offline (RapidOCR): tunggu teks, klik teks, baca teks ke variabel, dan blok
   "Jika teks ada".
 - Step tunggu: gambar muncul/hilang, warna piksel, jendela, layar diam, dan file.
+- Buka aplikasi/dokumen/URL lalu tunggu jendelanya siap (atau pakai jendela yang sudah
+  terbuka), fokuskan, maksimalkan, dan tutup jendela berdasarkan judul atau proses.
 - Mendukung banyak monitor dan skala layar (DPI Per-Monitor V2).
 - Variabel rahasia (misalnya password) disimpan di Windows Credential Manager, tidak
   pernah di file macro.
