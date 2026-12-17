@@ -1,0 +1,22 @@
+# MacroFlow: dependensi utama, versi dikunci sesuai yang dites.
+# Dites di Python 3.14 64-bit, Windows 11.
+
+PySide6==6.12.1
+pynput==1.8.2
+pywinauto==0.6.9
+pywin32==312
+mss==10.2.0
+# Varian headless dipakai karena rapidocr mewajibkannya. Fungsi pengolahan
+# gambar sama; jendela GUI OpenCV tidak dipakai karena UI memakai Qt.
+# Jangan pasang opencv-python bersamaan: keduanya berbagi modul cv2.
+opencv-python-headless==5.1.0.95
+numpy==2.5.5
+rapidocr==3.10.1
+onnxruntime==1.32.0
+openpyxl==3.1.5
+psutil==7.2.2
+pyperclip==1.11.0
+
+# Pengembangan dan build
+pytest==9.2.0
+pyinstaller==6.22.3

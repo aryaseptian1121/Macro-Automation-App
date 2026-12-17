@@ -1,0 +1,226 @@
+"""Pengirim input mouse/keyboard ke Windows.
+
+``PynputBackend`` mengirim input sungguhan dan mencatat tombol yang sedang
+ditahan, supaya ``release_all`` bisa melepas semuanya saat macro berhenti
+(termasuk lewat F12). ``DryRunBackend`` hanya mencatat ke log.
+
+Semua koordinat dalam piksel fisik layar (DPI awareness Per-Monitor V2).
+"""
+from __future__ import annotations
+
+import time
+from typing import Any
+
+from app.core.keys import parse_combo, pynput_key
+from app.core.safety import RunToken
+from app.storage.logger import get_logger
+
+log = get_logger("input")
+
+BUTTON_NAMES = ("left", "right", "middle")
+MODIFIER_NAMES = ("ctrl", "shift", "alt", "win")
+TYPE_CHUNK = 16  # cek Stop setiap sekian huruf
+
+
+class InputError(Exception):
+    """Input tidak bisa dikirim."""
+
+
+class PynputBackend:
+    def __init__(self) -> None:
+        from pynput import keyboard, mouse
+
+        self._mouse = mouse.Controller()
+        self._keyboard = keyboard.Controller()
+        self._Button = mouse.Button
+        self._held_keys: list[Any] = []
+        self._held_buttons: list[Any] = []
+
+    # ----------------------------------------------------------- mouse
+    def _button(self, name: str) -> Any:
+        if name not in BUTTON_NAMES:
+            raise InputError(f"Tombol mouse '{name}' tidak dikenal.")
+        return getattr(self._Button, name)
+
+    def move(self, x: int, y: int) -> None:
+        self._mouse.position = (int(x), int(y))
+        actual = tuple(int(v) for v in self._mouse.position)
+        if actual != (int(x), int(y)):
+            raise InputError(
+                f"Kursor tidak bisa dipindah ke ({x}, {y}); posisi sekarang {actual}. "
+                "Mungkin layar terkunci atau ada jendela admin (UAC) yang aktif.")
+
+    def click(self, x: int, y: int, button: str = "left", count: int = 1) -> None:
+        self.move(x, y)
+        btn = self._button(button)
+        for i in range(count):
+            self._mouse.press(btn)
+            self._held_buttons.append(btn)
+            self._mouse.release(btn)
+            self._held_buttons.remove(btn)
+            if i + 1 < count:
+                time.sleep(0.03)
+
+    def drag(self, x1: int, y1: int, x2: int, y2: int, button: str, duration_s: float,
+             token: RunToken) -> None:
+        btn = self._button(button)
+        self.move(x1, y1)
+        self._mouse.press(btn)
+        self._held_buttons.append(btn)
+        try:
+            steps = max(5, int(duration_s / 0.015))
+            for i in range(1, steps + 1):
+                token.check()
+                self._mouse.position = (int(x1 + (x2 - x1) * i / steps),
+                                        int(y1 + (y2 - y1) * i / steps))
+                time.sleep(duration_s / steps)
+        finally:
+            self._mouse.release(btn)
+            if btn in self._held_buttons:
+                self._held_buttons.remove(btn)
+
+    def scroll(self, x: int, y: int, dx: int, dy: int) -> None:
+        self.move(x, y)
+        self._mouse.scroll(int(dx), int(dy))
+
+    # -------------------------------------------------------- keyboard
+    def _press(self, key: Any) -> None:
+        self._keyboard.press(key)
+        self._held_keys.append(key)
+
+    def _release(self, key: Any) -> None:
+        self._keyboard.release(key)
+        if key in self._held_keys:
+            self._held_keys.remove(key)
+
+    def type_text(self, text: str, interval_s: float, token: RunToken) -> None:
+        if interval_s > 0:
+            for ch in text:
+                token.check()
+                self._keyboard.type(ch)
+                token.sleep(interval_s)
+            return
+        for i in range(0, len(text), TYPE_CHUNK):
+            token.check()
+            self._keyboard.type(text[i:i + TYPE_CHUNK])
+
+    def paste_text(self, text: str, token: RunToken) -> None:
+        import pyperclip
+
+        try:
+            old = pyperclip.paste()
+        except pyperclip.PyperclipException:
+            old = None
+        pyperclip.copy(text)
+        try:
+            token.sleep(0.05)
+            self.hotkey(["ctrl", "v"])
+            token.sleep(0.2)  # beri waktu aplikasi membaca clipboard
+        finally:
+            if isinstance(old, str):
+                try:
+                    pyperclip.copy(old)
+                except pyperclip.PyperclipException:
+                    pass
+
+    def press_key(self, name: str, count: int, token: RunToken) -> None:
+        key = pynput_key(name)
+        for i in range(count):
+            token.check()
+            self._press(key)
+            self._release(key)
+            if i + 1 < count:
+                time.sleep(0.02)
+
+    def hotkey(self, names: list[str]) -> None:
+        keys = [pynput_key(n) for n in names]
+        pressed: list[Any] = []
+        try:
+            for key in keys:
+                self._press(key)
+                pressed.append(key)
+                time.sleep(0.01)
+        finally:
+            for key in reversed(pressed):
+                self._release(key)
+
+    # ---------------------------------------------------------- lain
+    def focus_window(self, hwnd: int) -> bool:
+        from app.core.winapi import focus_window
+        return focus_window(hwnd)
+
+    def window_at(self, x: int, y: int) -> tuple[int, int, str] | None:
+        """(hwnd, pid, judul) jendela tingkat atas yang terlihat di titik layar."""
+        from app.core import winapi
+        hwnd = winapi.window_from_point(x, y)
+        if not hwnd:
+            return None
+        return hwnd, winapi.window_pid(hwnd), winapi.window_title(hwnd)
+
+    def window_pid(self, hwnd: int) -> int:
+        from app.core.winapi import window_pid
+        return window_pid(hwnd)
+
+    def release_all(self) -> None:
+        """Lepas semua tombol keyboard/mouse yang mungkin masih tertahan."""
+        for btn in list(self._held_buttons):
+            try:
+                self._mouse.release(btn)
+            except Exception:
+                pass
+        self._held_buttons.clear()
+        keys = list(self._held_keys) + [pynput_key(m) for m in MODIFIER_NAMES]
+        for key in reversed(keys):
+            try:
+                self._keyboard.release(key)
+            except Exception:
+                pass
+        self._held_keys.clear()
+
+
+class DryRunBackend:
+    """Tidak mengirim input apa pun, hanya mencatat apa yang akan dilakukan."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+
+    def _note(self, *call: Any) -> None:
+        self.calls.append(call)
+
+    def move(self, x, y):
+        self._note("move", x, y)
+
+    def click(self, x, y, button="left", count=1):
+        self._note("click", x, y, button, count)
+
+    def drag(self, x1, y1, x2, y2, button, duration_s, token):
+        self._note("drag", x1, y1, x2, y2, button)
+
+    def scroll(self, x, y, dx, dy):
+        self._note("scroll", x, y, dx, dy)
+
+    def type_text(self, text, interval_s, token):
+        self._note("type", text)
+
+    def paste_text(self, text, token):
+        self._note("paste", text)
+
+    def press_key(self, name, count, token):
+        parse_combo(name)  # validasi nama tombol
+        self._note("key", name, count)
+
+    def hotkey(self, names):
+        self._note("hotkey", tuple(names))
+
+    def focus_window(self, hwnd):
+        self._note("focus", hwnd)
+        return True
+
+    def window_at(self, x, y):
+        return None  # dry run tidak memeriksa jendela di titik target
+
+    def window_pid(self, hwnd):
+        return 0
+
+    def release_all(self):
+        self._note("release_all")

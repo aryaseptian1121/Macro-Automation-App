@@ -1,0 +1,277 @@
+"""Mesin playback macro.
+
+Tidak bergantung pada Qt: UI menjalankannya di QThread dan menerima kabar lewat
+``PlayerCallbacks``. Input dikirim lewat backend (``PynputBackend`` atau
+``DryRunBackend``), jadi mesin ini bisa dites dengan backend palsu.
+
+Aturan penting:
+- Kecepatan (0.5x-3x) hanya membagi jeda ``delay_after_ms``, bukan timeout.
+- Stop/F12 diperiksa terus lewat ``RunToken``; saat berhenti semua tombol
+  yang tertahan dilepas.
+- Step gagal: screenshot ke folder logs, catat log, lalu jalankan ``on_error``.
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable
+
+from app.actions.base import RunContext, StepError, get_executor, load_all_actions
+from app.core.locator import Locator
+from app.core.safety import RunToken, StopRequested
+from app.core.schema import Macro, Step, analyze_structure, type_label
+from app.core.variables import VariableStore
+from app.storage.logger import get_logger
+
+log = get_logger("player")
+
+STRUCTURAL = ("else", "end")
+
+
+@dataclass
+class RunOptions:
+    start_index: int = 0
+    single_step: bool = False
+    dry_run: bool = False
+    countdown_s: int = 3
+    speed: float = 1.0
+
+
+@dataclass
+class RunResult:
+    status: str                 # berhasil | dihentikan | gagal
+    message: str = ""
+    failed_index: int = -1
+    executed: int = 0
+    failed_steps: list[int] = field(default_factory=list)
+    duration_s: float = 0.0
+    screenshot: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return self.status == "berhasil"
+
+
+@dataclass
+class PlayerCallbacks:
+    countdown: Callable[[int], None] = lambda n: None
+    step_state: Callable[[int, str], None] = lambda i, s: None  # mulai/berhasil/gagal/dilewati
+
+
+class MacroFailed(Exception):
+    def __init__(self, message: str, index: int, screenshot: str = "") -> None:
+        super().__init__(message)
+        self.index = index
+        self.screenshot = screenshot
+
+
+def take_failure_screenshot(logs_dir: Path, index: int) -> str:
+    """Simpan screenshot seluruh desktop. Mengembalikan path, atau "" jika gagal."""
+    try:
+        import mss
+        import mss.tools
+
+        logs_dir.mkdir(parents=True, exist_ok=True)
+        path = logs_dir / f"gagal_{datetime.now():%Y%m%d_%H%M%S}_step{index + 1}.png"
+        with mss.MSS() as sct:
+            shot = sct.grab(sct.monitors[0])
+            mss.tools.to_png(shot.rgb, shot.size, output=str(path))
+        return str(path)
+    except Exception as exc:
+        log.warning("Screenshot kegagalan tidak bisa diambil: %s", exc)
+        return ""
+
+
+class Player:
+    def __init__(self, macro: Macro, macro_dir: Path, logs_dir: Path, options: RunOptions,
+                 token: RunToken | None = None, backend: Any = None,
+                 locator: Locator | None = None, callbacks: PlayerCallbacks | None = None,
+                 screenshot: Callable[[Path, int], str] = take_failure_screenshot) -> None:
+        load_all_actions()
+        self.macro = macro
+        self.steps: list[Step] = macro.steps
+        self.logs_dir = Path(logs_dir)
+        self.options = options
+        self.token = token or RunToken()
+        if backend is None:
+            from app.actions.input_backend import DryRunBackend, PynputBackend
+            backend = DryRunBackend() if options.dry_run else PynputBackend()
+        self.backend = backend
+        self.cb = callbacks or PlayerCallbacks()
+        self.screenshot = screenshot
+        self.info = analyze_structure(self.steps)
+        self.ctx = RunContext(
+            macro=macro, macro_dir=Path(macro_dir), token=self.token, backend=backend,
+            locator=locator or Locator(self.token, macro.target_window),
+            variables=VariableStore(macro.id, macro.variables), log=log,
+            dry_run=options.dry_run, speed=min(3.0, max(0.5, float(options.speed))))
+        self.executed = 0
+        self.failed_steps: list[int] = []
+
+    # ------------------------------------------------------------ utama
+    def run(self) -> RunResult:
+        start = time.monotonic()
+        result = RunResult(status="berhasil")
+        mode = " (dry run, tanpa input sungguhan)" if self.options.dry_run else ""
+        try:
+            self._check_runnable()
+            log.info("Menjalankan macro '%s'%s.", self.macro.name, mode)
+            self._countdown()
+            self._run_range()
+            result.message = "Macro selesai."
+            if self.failed_steps:
+                result.message += f" {len(self.failed_steps)} step gagal dan dilewati."
+        except StopRequested as exc:
+            result.status = "dihentikan"
+            result.message = str(exc) or "Dihentikan pengguna."
+        except MacroFailed as exc:
+            result.status = "gagal"
+            result.message = str(exc)
+            result.failed_index = exc.index
+            result.screenshot = exc.screenshot
+        finally:
+            try:
+                self.backend.release_all()
+            except Exception:
+                log.exception("Gagal melepas tombol yang tertahan")
+        result.executed = self.executed
+        result.failed_steps = list(self.failed_steps)
+        result.duration_s = time.monotonic() - start
+        self._log_result(result)
+        return result
+
+    def _log_result(self, r: RunResult) -> None:
+        dur = f"{r.duration_s:.1f} detik"
+        if r.status == "berhasil":
+            log.info("Selesai: %d step dijalankan dalam %s. %s", r.executed, dur, r.message)
+        elif r.status == "dihentikan":
+            log.warning("Macro dihentikan (%s) setelah %d step.", r.message, r.executed)
+        else:
+            log.error("Macro gagal di step %d: %s", r.failed_index + 1, r.message)
+
+    def _check_runnable(self) -> None:
+        if not self.steps:
+            raise MacroFailed("Macro belum punya step.", -1)
+        if not 0 <= self.options.start_index < len(self.steps):
+            raise MacroFailed("Step awal tidak valid.", -1)
+        if self.info.problems:
+            row, msg = sorted(self.info.problems.items())[0]
+            raise MacroFailed(f"Struktur blok bermasalah di step {row + 1}: {msg} "
+                              "Perbaiki dulu sebelum dijalankan.", row)
+
+    def _countdown(self) -> None:
+        for n in range(int(self.options.countdown_s), 0, -1):
+            self.cb.countdown(n)
+            log.info("Mulai dalam %d…", n)
+            self.token.sleep(1.0)
+        self.cb.countdown(0)
+
+    # ------------------------------------------------------- penelusuran
+    def _block_end(self, index: int) -> int:
+        """Index step 'end' penutup blok yang dibuka di ``index``."""
+        depth = self.info.depths[index]
+        for j in range(index + 1, len(self.steps)):
+            if self.steps[j].type == "end" and self.info.depths[j] == depth:
+                return j
+        return len(self.steps) - 1
+
+    def _run_range(self) -> None:
+        i = self.options.start_index
+        while i < len(self.steps):
+            step = self.steps[i]
+            if step.type == "block":
+                # Blok penanganan error hanya jalan lewat on_error.
+                if self.options.single_step:
+                    break
+                i = self._block_end(i) + 1
+                continue
+            if step.type in STRUCTURAL:
+                i += 1
+                continue
+            self._run_one(i)
+            if self.options.single_step:
+                break
+            i += 1
+
+    def _run_one(self, index: int) -> None:
+        step = self.steps[index]
+        self.token.check()
+        if not step.enabled:
+            self.cb.step_state(index, "dilewati")
+            log.info("Step %d (%s) nonaktif, dilewati.", index + 1, type_label(step.type))
+            return
+        self.cb.step_state(index, "mulai")
+        ok = self._execute_with_policy(index)
+        if not ok:
+            return
+        self.executed += 1
+        self.cb.step_state(index, "berhasil")
+        delay = step.delay_after_ms / 1000.0 / self.ctx.speed
+        if delay > 0 and not self.options.dry_run and not self.options.single_step:
+            self.token.sleep(delay)
+
+    def _execute_with_policy(self, index: int) -> bool:
+        """True jika berhasil; False jika gagal tapi dilewati (on_error=skip)."""
+        step = self.steps[index]
+        attempts = 1 + step.retry
+        if step.on_error == "retry":
+            attempts = max(2, attempts)
+        last_error = ""
+        for attempt in range(1, attempts + 1):
+            self.token.check()
+            try:
+                log.info("Step %d: %s", index + 1, type_label(step.type))
+                get_executor(step.type)(self.ctx, step)
+                return True
+            except StopRequested:
+                raise
+            except StepError as exc:
+                last_error = str(exc)
+            except Exception as exc:  # error tak terduga tetap jadi kegagalan step
+                log.exception("Error tak terduga di step %d", index + 1)
+                last_error = f"Error tak terduga: {exc}"
+            if attempt < attempts:
+                log.warning("Step %d gagal (percobaan %d dari %d): %s", index + 1, attempt,
+                            attempts, last_error)
+                self.token.sleep(0.5)
+
+        shot = "" if self.options.dry_run else self.screenshot(self.logs_dir, index)
+        detail = f" Screenshot: {shot}" if shot else ""
+        log.error("Step %d (%s) gagal: %s%s", index + 1, type_label(step.type), last_error,
+                  detail)
+        self.cb.step_state(index, "gagal")
+        self.failed_steps.append(index)
+
+        if step.on_error == "skip":
+            log.warning("Step %d dilewati sesuai pengaturan 'Lewati step ini'.", index + 1)
+            return False
+        if step.on_error == "jalankan_blok":
+            self._run_error_block(step.on_error_block, index)
+            raise MacroFailed(f"{last_error} Blok error '{step.on_error_block}' sudah "
+                              "dijalankan, macro dihentikan.", index, shot)
+        raise MacroFailed(last_error, index, shot)
+
+    def _run_error_block(self, name: str, failed_index: int) -> None:
+        start = self.info.block_names.get(name.strip())
+        if start is None:
+            log.error("Blok error '%s' tidak ditemukan.", name)
+            return
+        end = self._block_end(start)
+        log.warning("Menjalankan blok error '%s' (step %d-%d).", name, start + 2, end)
+        for j in range(start + 1, end):
+            step = self.steps[j]
+            if step.type in STRUCTURAL or not step.enabled:
+                continue
+            self.token.check()
+            self.cb.step_state(j, "mulai")
+            try:
+                get_executor(step.type)(self.ctx, step)
+                self.cb.step_state(j, "berhasil")
+            except StopRequested:
+                raise
+            except Exception as exc:
+                self.cb.step_state(j, "gagal")
+                log.error("Step %d di blok error gagal: %s. Blok error dihentikan.", j + 1, exc)
+                return

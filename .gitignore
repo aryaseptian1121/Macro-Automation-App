@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Build PyInstaller
+build/
+dist/
+*.spec
+
+# Data pengguna (dibuat otomatis oleh aplikasi saat dijalankan)
+macros/
+logs/
+backups/
+settings.json
+
+# Editor / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
