@@ -23,7 +23,7 @@ PHASES: tuple[tuple[str, bool], ...] = (
     ("Overlay picker, locator UIA & template gambar", True),
     ("OCR dan semua step tunggu", True),
     ("Buka aplikasi & kontrol jendela", True),
-    ("Excel dan loop per baris", False),
+    ("Excel dan loop per baris", True),
     ("Logika, penanganan error, laporan hasil", False),
     ("Unit test, build .exe, panduan pengguna", False),
 )

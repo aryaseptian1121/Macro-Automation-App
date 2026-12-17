@@ -19,7 +19,7 @@ Masih dalam pengembangan. Fase yang sudah selesai:
 - [x] **Fase 3:** overlay picker, locator UIA dan template gambar.
 - [x] **Fase 4:** OCR dan semua step tunggu.
 - [x] **Fase 5:** buka aplikasi dan kontrol jendela.
-- [ ] Fase 6: Excel dan loop per baris.
+- [x] **Fase 6:** Excel dan loop per baris.
 - [ ] Fase 7: logika, penanganan error, laporan hasil.
 - [ ] Fase 8: build `.exe` dengan PyInstaller dan panduan pengguna.
 
@@ -40,11 +40,33 @@ Masih dalam pengembangan. Fase yang sudah selesai:
 - Step tunggu: gambar muncul/hilang, warna piksel, jendela, layar diam, dan file.
 - Buka aplikasi/dokumen/URL lalu tunggu jendelanya siap (atau pakai jendela yang sudah
   terbuka), fokuskan, maksimalkan, dan tutup jendela berdasarkan judul atau proses.
+- Excel: buka, baca/tulis sel, cari baris, tambah baris, simpan, dan **Ulangi tiap
+  baris** dengan kolom Status/Keterangan (bisa dilanjutkan setelah dihentikan).
 - Mendukung banyak monitor dan skala layar (DPI Per-Monitor V2).
 - Variabel rahasia (misalnya password) disimpan di Windows Credential Manager, tidak
   pernah di file macro.
 - Riwayat run, success rate, log realtime dengan filter, dan export log.
 - Import/export macro sebagai ZIP.
+
+## Excel
+
+1. Tambahkan step **Buka Excel** (pilih file, sheet, dan mode).
+   - **Otomatis**: jika file sedang terbuka di Excel, MacroFlow memakai Excel itu
+     (COM); jika tidak, file dibaca/ditulis langsung (openpyxl, Excel tidak perlu
+     dibuka).
+   - Pakai mode COM untuk file berisi grafik, gambar, pivot, atau format `.xls`/`.xlsb`.
+2. **Ulangi tiap baris** menjalankan isi blok untuk setiap baris data. Isi tiap kolom
+   tersedia sebagai variabel dengan nama header, misalnya `{{No Resi}}` (atau
+   `{{No_Resi}}`), plus `{{baris}}` = nomor baris.
+3. Setelah tiap baris, kolom **Status** diisi `Berhasil`/`Gagal`/`Dihentikan` dan kolom
+   **Keterangan** berisi pesan error atau waktu selesai. Kolom dibuat otomatis jika belum
+   ada, dan file disimpan setiap baris.
+4. Baris yang gagal dicatat lalu macro lanjut ke baris berikutnya. Jika macro
+   dihentikan (F12) lalu dijalankan lagi, baris yang sudah `Berhasil` dilewati.
+
+Sebelum penulisan pertama, file asli disalin ke folder `backups/` (20 cadangan terakhir
+per file). Nilai ditulis sebagai teks supaya nomor resi panjang atau angka berawalan 0
+tidak berubah. Dry run hanya membaca, tidak menulis apa pun.
 
 ## Menjalankan dari kode sumber
 

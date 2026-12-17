@@ -82,7 +82,9 @@ def copy_secret(src_macro_id: str, dst_macro_id: str, name: str) -> bool:
     return True
 
 
-PLACEHOLDER_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
+# Nama variabel boleh berisi spasi dan tanda baca (misalnya {{No Resi}} dari
+# header Excel), asal diawali huruf atau garis bawah.
+PLACEHOLDER_RE = re.compile(r"\{\{\s*([^\W\d][^{}\n]*?)\s*\}\}")
 
 
 class VariableError(Exception):

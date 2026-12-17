@@ -238,8 +238,8 @@ def test_disabled_steps_skipped_and_start_index_single_step(tmp_path):
 
 
 def test_unsupported_step_mentions_phase(tmp_path):
-    result, _, _, _ = run([step("excel_open", path="data.xlsx")], tmp_path=tmp_path)
-    assert result.status == "gagal" and "Fase 6" in result.message
+    result, _, _, _ = run([step("set_variable", name="a", value="1")], tmp_path=tmp_path)
+    assert result.status == "gagal" and "Fase 7" in result.message
 
 
 def test_structure_problem_blocks_run(tmp_path):

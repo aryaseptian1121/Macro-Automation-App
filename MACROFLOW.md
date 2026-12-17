@@ -112,7 +112,7 @@ Step yang sedang jalan disorot. Jendela mengecil saat rekam dan play. Ada import
 - [x] 3. Overlay picker, locator UIA dan template gambar.
 - [x] 4. OCR dan semua step tunggu.
 - [x] 5. Buka aplikasi dan kontrol jendela.
-- [ ] 6. Excel dan loop per baris.
+- [x] 6. Excel dan loop per baris.
 - [ ] 7. Logika, penanganan error, laporan hasil.
 - [ ] 8. Unit test, build .exe dengan PyInstaller (pastikan model OCR ikut terbawa), panduan pengguna.
 

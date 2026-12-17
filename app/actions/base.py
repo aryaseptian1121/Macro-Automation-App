@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from app.core.locator import Locator
 from app.core.safety import RunToken
@@ -37,10 +37,39 @@ class RunContext:
 
 
 # Executor biasa mengembalikan None. Step kondisi pembuka blok (CONDITIONS)
-# mengembalikan bool: True = isi blok dijalankan.
+# mengembalikan bool: True = isi blok dijalankan. Step pengulang (LOOPS)
+# mengembalikan LoopDriver yang menentukan berapa kali isi blok dijalankan.
 Executor = Callable[[RunContext, Step], Any]
 EXECUTORS: dict[str, Executor] = {}
-CONDITIONS = frozenset({"if_text_exists"})
+CONDITIONS = frozenset({"if_text_exists", "if_else"})
+LOOPS = frozenset({"loop", "repeat_until", "excel_for_each_row"})
+
+
+class LoopDriver:
+    """Pengatur putaran blok pengulang.
+
+    Player mengiterasi objek ini; setiap nilai yang dihasilkan = satu putaran
+    isi blok. Setelah tiap putaran player memanggil ``iteration_ok`` atau
+    ``iteration_failed``. Jika ``continue_on_error`` True, putaran yang gagal
+    dicatat lalu putaran berikutnya tetap jalan (dipakai loop per baris Excel).
+    """
+
+    continue_on_error = False
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(())
+
+    def iteration_ok(self) -> None:
+        """Isi blok selesai tanpa error."""
+
+    def iteration_failed(self, message: str) -> None:
+        """Isi blok gagal (hanya dipanggil jika ``continue_on_error``)."""
+
+    def stopped(self) -> None:
+        """Pengguna menekan Stop/F12 di tengah putaran."""
+
+    def finished(self) -> None:
+        """Semua putaran selesai."""
 
 
 def action(*type_names: str) -> Callable[[Executor], Executor]:
@@ -53,9 +82,6 @@ def action(*type_names: str) -> Callable[[Executor], Executor]:
 
 # Jenis step yang belum dikerjakan, beserta fasenya (untuk pesan error yang jelas).
 PLANNED_PHASE: dict[str, str] = {
-    **{t: "Fase 6" for t in ("excel_open", "excel_read_cell", "excel_write_cell",
-                             "excel_for_each_row", "excel_find_row", "excel_append_row",
-                             "excel_save")},
     **{t: "Fase 7" for t in ("set_variable", "if_else", "loop", "repeat_until", "run_macro",
                              "message_box", "screenshot")},
 }
@@ -73,4 +99,4 @@ def get_executor(type_name: str) -> Executor:
 
 def load_all_actions() -> None:
     """Impor semua modul aksi supaya terdaftar di EXECUTORS."""
-    from app.actions import image, keyboard, mouse, ocr, wait, window  # noqa: F401
+    from app.actions import excel, image, keyboard, mouse, ocr, wait, window  # noqa: F401

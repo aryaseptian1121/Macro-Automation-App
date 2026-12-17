@@ -18,7 +18,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from app.actions.base import CONDITIONS, RunContext, StepError, get_executor, load_all_actions
+from app.actions.base import (CONDITIONS, LOOPS, LoopDriver, RunContext, StepError,
+                              get_executor, load_all_actions)
 from app.core.locator import Locator
 from app.core.safety import RunToken, StopRequested
 from app.core.schema import Macro, Step, analyze_structure, type_label
@@ -137,11 +138,21 @@ class Player:
                 self.backend.release_all()
             except Exception:
                 log.exception("Gagal melepas tombol yang tertahan")
+            self._run_cleanups()
         result.executed = self.executed
         result.failed_steps = list(self.failed_steps)
         result.duration_s = time.monotonic() - start
         self._log_result(result)
         return result
+
+    def _run_cleanups(self) -> None:
+        """Penutup dari aksi (misalnya simpan dan tutup workbook Excel)."""
+        cleanups = self.ctx.extra.pop("_cleanups", [])
+        for fn in reversed(cleanups):
+            try:
+                fn()
+            except Exception as exc:
+                log.error("Gagal menutup sumber daya setelah macro: %s", exc)
 
     def _log_result(self, r: RunResult) -> None:
         dur = f"{r.duration_s:.1f} detik"
@@ -188,8 +199,12 @@ class Player:
         return None
 
     def _run_range(self) -> None:
-        i = self.options.start_index
-        while i < len(self.steps):
+        self._run_seq(self.options.start_index, len(self.steps))
+
+    def _run_seq(self, start: int, stop: int) -> None:
+        """Jalankan step ``start`` sampai sebelum ``stop`` (satu tingkat blok)."""
+        i = start
+        while i < stop:
             step = self.steps[i]
             if step.type == "block":
                 # Blok penanganan error hanya jalan lewat on_error.
@@ -217,10 +232,44 @@ class Player:
                     other = self._block_else(i)
                     i = (other if other is not None else self._block_end(i)) + 1
                 continue
+            if step.type in LOOPS:
+                driver = self._run_one(i)
+                if self.options.single_step:
+                    break
+                end = self._block_end(i)
+                if isinstance(driver, LoopDriver):
+                    self._run_loop(i, end, driver)
+                i = end + 1
+                continue
             self._run_one(i)
             if self.options.single_step:
                 break
             i += 1
+
+    def _run_loop(self, index: int, end: int, driver: LoopDriver) -> None:
+        """Jalankan isi blok pengulang (step index+1 .. end-1) sesuai driver."""
+        for label in driver:
+            self.token.check()
+            if label:
+                log.info("Step %d: putaran %s", index + 1, label)
+            failed_before = len(self.failed_steps)
+            try:
+                self._run_seq(index + 1, end)
+            except StopRequested:
+                driver.stopped()
+                raise
+            except MacroFailed as exc:
+                if not driver.continue_on_error:
+                    raise
+                driver.iteration_failed(str(exc))
+                continue
+            if len(self.failed_steps) > failed_before:
+                rows = ", ".join(str(j + 1) for j in self.failed_steps[failed_before:])
+                if driver.continue_on_error:
+                    driver.iteration_failed(f"Step {rows} gagal dan dilewati.")
+                    continue
+            driver.iteration_ok()
+        driver.finished()
 
     def _run_one(self, index: int) -> Any:
         """Jalankan satu step. Mengembalikan hasil executor (None jika dilewati)."""
