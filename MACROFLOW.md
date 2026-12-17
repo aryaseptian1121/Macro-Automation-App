@@ -114,7 +114,7 @@ Step yang sedang jalan disorot. Jendela mengecil saat rekam dan play. Ada import
 - [x] 5. Buka aplikasi dan kontrol jendela.
 - [x] 6. Excel dan loop per baris.
 - [x] 7. Logika, penanganan error, laporan hasil.
-- [ ] 8. Unit test, build .exe dengan PyInstaller (pastikan model OCR ikut terbawa), panduan pengguna.
+- [x] 8. Unit test, build .exe dengan PyInstaller (pastikan model OCR ikut terbawa), panduan pengguna.
 
 ## Kriteria lulus
 

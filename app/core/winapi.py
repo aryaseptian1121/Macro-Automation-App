@@ -19,6 +19,7 @@ if sys.platform != "win32":  # pragma: no cover
 import psutil
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 dwmapi = ctypes.WinDLL("dwmapi")
 try:
     shcore = ctypes.WinDLL("shcore")
@@ -41,6 +42,9 @@ SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN = 78, 79
 SM_CXDOUBLECLK, SM_CYDOUBLECLK = 36, 37
 VK_MENU = 0x12
 KEYEVENTF_KEYUP = 0x0002
+MOUSEEVENTF_MOVE = 0x0001
+PROCESS_SYNCHRONIZE = 0x00100000
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
 WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 MONITORENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC,
@@ -81,6 +85,15 @@ user32.MonitorFromPoint.restype = wintypes.HMONITOR
 user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
                                 ctypes.c_int, ctypes.c_int, wintypes.UINT]
 user32.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_void_p]
+user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+user32.mouse_event.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD,
+                               ctypes.c_void_p]
+kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+kernel32.OpenProcess.restype = wintypes.HANDLE
+kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+user32.WaitForInputIdle.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+user32.WaitForInputIdle.restype = wintypes.DWORD
 user32.IsZoomed.argtypes = [wintypes.HWND]
 user32.IsHungAppWindow.argtypes = [wintypes.HWND]
 user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
@@ -221,22 +234,46 @@ def foreground_window() -> int:
     return root_window(user32.GetForegroundWindow() or 0)
 
 
+def _try_foreground(hwnd: int) -> bool:
+    user32.BringWindowToTop(hwnd)
+    user32.SetForegroundWindow(hwnd)
+    return foreground_window() == hwnd
+
+
 def focus_window(hwnd: int, timeout_s: float = 1.5) -> bool:
-    """Bawa jendela ke depan. True jika berhasil menjadi jendela aktif."""
+    """Bawa jendela ke depan. True jika berhasil menjadi jendela aktif.
+
+    Windows menolak SetForegroundWindow dari proses yang bukan pemilik input
+    terakhir. Cara membukanya TANPA menekan tombol apa pun (tombol Alt bisa
+    membuka menu di jendela target lalu mengacaukan ketikan berikutnya):
+    1. langsung, 2. menumpang antrean input thread jendela depan
+    (AttachThreadInput), 3. kirim gerakan mouse 0 piksel supaya proses ini
+    menjadi pemilik input terakhir.
+    """
     if not hwnd or not user32.IsWindow(hwnd):
         return False
-    if foreground_window() == hwnd:
-        return True
     if user32.IsIconic(hwnd):
         user32.ShowWindow(hwnd, SW_RESTORE)
+    if foreground_window() == hwnd:
+        return True
     deadline = time.monotonic() + timeout_s
     while True:
-        # Windows menolak SetForegroundWindow dari proses yang tidak sedang di
-        # depan. Menekan dan melepas Alt membuka kunci itu (cara yang umum dipakai).
-        user32.keybd_event(VK_MENU, 0, 0, None)
-        user32.keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, None)
-        user32.BringWindowToTop(hwnd)
-        user32.SetForegroundWindow(hwnd)
+        if _try_foreground(hwnd):
+            return True
+        fg = user32.GetForegroundWindow()
+        fg_thread = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+        own_thread = kernel32.GetCurrentThreadId()
+        if fg_thread and fg_thread != own_thread:
+            if user32.AttachThreadInput(own_thread, fg_thread, True):
+                try:
+                    ok = _try_foreground(hwnd)
+                finally:
+                    user32.AttachThreadInput(own_thread, fg_thread, False)
+                if ok:
+                    return True
+        user32.mouse_event(MOUSEEVENTF_MOVE, 0, 0, 0, None)
+        if _try_foreground(hwnd):
+            return True
         time.sleep(0.05)
         if foreground_window() == hwnd:
             return True
@@ -260,6 +297,20 @@ def is_minimized(hwnd: int) -> bool:
 def is_hung(hwnd: int) -> bool:
     """True jika jendela tidak merespons (Windows menandainya "Not Responding")."""
     return bool(hwnd) and bool(user32.IsHungAppWindow(hwnd))
+
+
+def wait_input_idle(pid: int, timeout_ms: int = 3000) -> bool:
+    """Tunggu thread UI proses ``pid`` siap menerima input (WaitForInputIdle)."""
+    if not pid:
+        return False
+    handle = kernel32.OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                                  False, pid)
+    if not handle:
+        return False
+    try:
+        return user32.WaitForInputIdle(handle, timeout_ms) == 0
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 def maximize_window(hwnd: int) -> bool:

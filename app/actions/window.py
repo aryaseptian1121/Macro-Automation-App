@@ -22,6 +22,8 @@ from app.core.schema import Step
 # Ekstensi yang dijalankan langsung sebagai proses (bisa dilacak PID-nya).
 EXECUTABLE_EXT = {".exe", ".com"}
 SETTLE_S = 0.3              # jeda kecil setelah jendela muncul sebelum difokuskan
+READY_MAX_S = 3.0           # batas menunggu aplikasi baru siap menerima input
+READY_POLL_S = 0.25
 CLOSE_POLL_S = 0.2
 FOCUS_TRIES = 3
 
@@ -166,6 +168,41 @@ def process_tree(pid: int | None) -> set[int]:
         return {pid}
 
 
+def wait_until_ready(ctx: RunContext, win: Any) -> None:
+    """Tunggu aplikasi yang baru dibuka siap menerima input.
+
+    Jendela sering sudah muncul sebelum isinya selesai dimuat; ketikan yang
+    datang terlalu cepat bisa hilang. Ditunggu: (1) thread UI proses itu idle
+    (WaitForInputIdle) dan (2) tampilan jendela berhenti berubah. Maksimal
+    ``READY_MAX_S`` detik; setelah itu tetap dilanjutkan.
+    """
+    ops = win_ops(ctx)
+    deadline = time.monotonic() + READY_MAX_S
+    idle = getattr(ops, "wait_input_idle", None)
+    if idle is not None:
+        idle(win.pid, int(READY_MAX_S * 1000))
+    ctx.token.sleep(SETTLE_S)
+    from app.actions.wait import changed_percent, grab_fn
+    grab = grab_fn(ctx)
+    info = getattr(ops, "window_info", None)
+    prev = None
+    while time.monotonic() < deadline:
+        cur_win = info(win.hwnd) if info is not None else win
+        if cur_win is None:
+            return
+        w, h = cur_win.right - cur_win.left, cur_win.bottom - cur_win.top
+        if w <= 0 or h <= 0:
+            return
+        try:
+            shot = grab(cur_win.left, cur_win.top, w, h)
+        except Exception:
+            return
+        if prev is not None and changed_percent(prev, shot) < 0.5:
+            return
+        prev = shot
+        ctx.token.sleep(READY_POLL_S)
+
+
 @action("open_app")
 def run_open_app(ctx: RunContext, step: Step) -> None:
     p = step.params
@@ -216,7 +253,7 @@ def run_open_app(ctx: RunContext, step: Step) -> None:
 
     poll_until(ctx, step, check, label)
     win = pick_window(ctx, found)
-    ctx.token.sleep(SETTLE_S)
+    wait_until_ready(ctx, win)
     focus(ctx, win)
     ctx.extra["last_window"] = win.hwnd
     ctx.log.info("Jendela siap: %s", describe(win))

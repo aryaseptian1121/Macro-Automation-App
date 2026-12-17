@@ -25,7 +25,7 @@ PHASES: tuple[tuple[str, bool], ...] = (
     ("Buka aplikasi & kontrol jendela", True),
     ("Excel dan loop per baris", True),
     ("Logika, penanganan error, laporan hasil", True),
-    ("Unit test, build .exe, panduan pengguna", False),
+    ("Unit test, build .exe, panduan pengguna", True),
 )
 
 STATE_COLORS = {"siap": OK_GREEN, "merekam": RECORD_RED, "jeda_rekam": WARN_YELLOW,

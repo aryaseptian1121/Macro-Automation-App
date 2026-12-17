@@ -71,6 +71,10 @@ def main() -> int:
     if settings.load_error:
         log.warning(settings.load_error)
     _install_excepthook()
+    if "--self-test" in sys.argv:
+        # Tes mandiri tanpa jendela (dipakai untuk memeriksa hasil build .exe).
+        from app.selftest import run_cli
+        return run_cli(paths.logs)
 
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)

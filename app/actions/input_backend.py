@@ -19,7 +19,26 @@ log = get_logger("input")
 
 BUTTON_NAMES = ("left", "right", "middle")
 MODIFIER_NAMES = ("ctrl", "shift", "alt", "win")
+# Kode virtual kiri/kanan tiap modifier (untuk mengecek apakah sedang tertahan).
+_MODIFIER_VKS = {"ctrl": (0xA2, 0xA3), "shift": (0xA0, 0xA1), "alt": (0xA4, 0xA5),
+                 "win": (0x5B, 0x5C)}
+
+
+def type_settle_s(length: int) -> float:
+    """Jeda setelah mengetik: 0,15 detik + 3 ms per huruf, maksimal 0,5 detik."""
+    return min(0.5, 0.15 + 0.003 * max(0, length))
+
+
+def modifier_is_down(name: str) -> bool:
+    """True jika modifier (kiri atau kanan) sedang tertahan menurut Windows."""
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+    except (ImportError, AttributeError, OSError):
+        return True   # bukan Windows: lepas saja demi aman
+    return any(user32.GetAsyncKeyState(vk) & 0x8000 for vk in _MODIFIER_VKS.get(name, ()))
 TYPE_CHUNK = 16  # cek Stop setiap sekian huruf
+HOTKEY_HOLD_S = 0.05
 
 
 class InputError(Exception):
@@ -99,10 +118,14 @@ class PynputBackend:
                 token.check()
                 self._keyboard.type(ch)
                 token.sleep(interval_s)
-            return
-        for i in range(0, len(text), TYPE_CHUNK):
-            token.check()
-            self._keyboard.type(text[i:i + TYPE_CHUNK])
+        else:
+            for i in range(0, len(text), TYPE_CHUNK):
+                token.check()
+                self._keyboard.type(text[i:i + TYPE_CHUNK])
+        # Aplikasi memproses ketikan secara bertahap. Tanpa jeda ini, shortcut
+        # yang langsung menyusul (misalnya Ctrl+S) bisa diabaikan aplikasi
+        # (terbukti di Notepad Windows 11).
+        token.sleep(type_settle_s(len(text)))
 
     def paste_text(self, text: str, token: RunToken) -> None:
         import pyperclip
@@ -145,18 +168,21 @@ class PynputBackend:
         count = max(1, int(count))
         pressed: list[Any] = []
         try:
+            # Jeda tahan ±50 ms seperti tangan manusia: aplikasi modern (WinUI)
+            # membaca status Ctrl/Alt secara terpisah dan bisa melewatkan
+            # kombinasi yang ditekan-lepas terlalu cepat.
             for key in mods:
                 self._press(key)
                 pressed.append(key)
-                time.sleep(0.02)
+                time.sleep(HOTKEY_HOLD_S)
             for i in range(count):
                 self._press(last)
-                time.sleep(0.02)
+                time.sleep(HOTKEY_HOLD_S)
                 self._release(last)
                 if i + 1 < count:
                     time.sleep(0.12)  # beri waktu pengalih jendela/menu bereaksi
-            if count > 1 and mods:
-                time.sleep(0.15)
+            if mods:
+                time.sleep(0.15 if count > 1 else HOTKEY_HOLD_S)
         finally:
             for key in reversed(pressed):
                 self._release(key)
@@ -186,7 +212,15 @@ class PynputBackend:
             except Exception:
                 pass
         self._held_buttons.clear()
-        keys = list(self._held_keys) + [pynput_key(m) for m in MODIFIER_NAMES]
+        # Lepas hanya tombol yang memang tertahan. Key-up Alt/Win tanpa key-down
+        # TIDAK boleh dikirim: Alt membuka mode menu di aplikasi (ketikan
+        # berikutnya jadi perintah menu) dan Win bisa membuka Start menu.
+        keys = list(self._held_keys)
+        for name in MODIFIER_NAMES:
+            if modifier_is_down(name):
+                key = pynput_key(name)
+                if key not in keys:
+                    keys.append(key)
         for key in reversed(keys):
             try:
                 self._keyboard.release(key)

@@ -8,11 +8,12 @@ Perekam dan pemutar macro desktop Windows untuk pekerjaan operasional dan olah d
 Rekam klik dan ketikan sekali, lalu putar ulang sebanyak yang dibutuhkan. Semua teks
 aplikasi berbahasa Indonesia dan aplikasi berjalan sepenuhnya offline.
 
-Spesifikasi lengkap ada di [MACROFLOW.md](MACROFLOW.md).
+Panduan pemakaian ada di [docs/PANDUAN.md](docs/PANDUAN.md). Spesifikasi lengkap ada
+di [MACROFLOW.md](MACROFLOW.md).
 
 ## Status
 
-Masih dalam pengembangan. Fase yang sudah selesai:
+Semua fase spesifikasi sudah selesai:
 
 - [x] **Fase 1:** kerangka aplikasi, format JSON, simpan/muat, daftar step.
 - [x] **Fase 2:** rekam dan playback mouse dan keyboard, STOP DARURAT F12, DPI awareness.
@@ -21,9 +22,9 @@ Masih dalam pengembangan. Fase yang sudah selesai:
 - [x] **Fase 5:** buka aplikasi dan kontrol jendela.
 - [x] **Fase 6:** Excel dan loop per baris.
 - [x] **Fase 7:** logika, penanganan error, laporan hasil.
-- [ ] Fase 8: build `.exe` dengan PyInstaller dan panduan pengguna.
+- [x] **Fase 8:** build `.exe` dengan PyInstaller dan panduan pengguna.
 
-## Fitur saat ini
+## Fitur
 
 - Rekam klik kiri/kanan/tengah, dobel klik, drag, scroll, ketikan, hotkey, dan jeda
   antar aksi. Ketikan beruntun digabung menjadi satu step.
@@ -89,6 +90,24 @@ tidak berubah. Dry run hanya membaca, tidak menulis apa pun.
   dan pesan setiap step, termasuk baris Excel ke berapa). Buka lewat menu
   **Jalankan → Buka laporan terakhir**.
 
+## Build aplikasi (.exe)
+
+```powershell
+.venv\Scripts\python tools\build_exe.py
+```
+
+PyInstaller sudah termasuk di `requirements.txt`.
+
+Hasilnya `dist\MacroFlow\MacroFlow.exe` (sekitar 380 MB, build ±8 menit). Folder
+`dist\MacroFlow` berisi semua yang dibutuhkan, termasuk model OCR, jadi komputer
+tujuan tidak perlu Python. Salin seluruh folder itu untuk memindahkan aplikasi.
+
+- Data (macro, log, cadangan, pengaturan) disimpan di samping exe dan tidak dihapus
+  saat build ulang. Build pertama menyalin macro dan pengaturan dari folder proyek.
+- Setelah build, `tools\buat_shortcut.py` membuat shortcut Desktop/Start Menu ke exe.
+- Periksa hasil build dengan `dist\MacroFlow\MacroFlow.exe --self-test`. Hasilnya ada
+  di `dist\MacroFlow\logs\selftest.txt` (OCR, UIA, layar, Excel, COM, input, playback).
+
 ## Menjalankan dari kode sumber
 
 Butuh Python 3.11 atau lebih baru (64-bit) di Windows 10/11.
@@ -109,8 +128,9 @@ Buat shortcut **MacroFlow** (dengan logo aplikasi) di Desktop dan Start Menu:
 .venv\Scripts\python tools\buat_shortcut.py
 ```
 
-Shortcut menjalankan `pythonw.exe main.py`, jadi tidak ada jendela terminal. Jalankan
-ulang perintah ini jika folder proyek dipindah. Shortcut di Start Menu bisa di-pin ke
+Jika `dist\MacroFlow\MacroFlow.exe` sudah ada, shortcut membuka exe tersebut. Jika
+belum, shortcut menjalankan `pythonw.exe main.py` (tanpa jendela terminal); tambahkan
+`--source` untuk memaksa cara ini. Jalankan ulang perintah ini jika folder dipindah. Shortcut di Start Menu bisa di-pin ke
 taskbar (klik kanan → Pin to taskbar).
 
 ## Tampilan Editor
@@ -235,6 +255,19 @@ diperbesar 2x.
 - Step klik biasa juga bisa mencari target lewat teks: isi **Teks OCR** dan centang
   "Teks OCR" di urutan pencarian.
 
+## Catatan pengujian dan batasan
+
+- Kriteria lulus yang diuji dengan input sungguhan di Windows 11 (1920×1080, 100%):
+  buka aplikasi → ketik → Ctrl+S → tutup sebanyak 10x berturut-turut (10/10, dua kali);
+  Notepad buka/maksimalkan/tutup; loop Excel 50 baris lewat COM pada workbook yang
+  sedang terbuka; loop 50 baris yang dihentikan lalu dilanjutkan; Alt+Tab ×1/×2;
+  target tidak ditemukan menghasilkan error yang jelas tanpa klik.
+- Skala layar 125%/150% tidak bisa diuji otomatis di mesin pengembangan. Gambar
+  template diskalakan sesuai DPI, tetapi untuk hasil terbaik rekam di skala yang sama
+  dengan saat diputar, atau ambil ulang gambarnya.
+- Notepad Windows 11 menyimpan tab yang belum disimpan antar sesi; menutup jendelanya
+  tidak memunculkan dialog "Simpan perubahan?".
+
 ## Menjalankan tes
 
 ```powershell
@@ -246,11 +279,13 @@ diperbesar 2x.
 ```
 main.py            titik masuk aplikasi
 app/ui/            jendela utama, daftar step, editor step, panel log, tema
-app/core/          perekam, pemutar, locator, DPI, keamanan (F12), skema macro
-app/actions/       aksi mouse, keyboard, dan tunggu
+app/core/          perekam, pemutar, locator, OCR, Excel, laporan, DPI, keamanan (F12)
+app/actions/       aksi mouse, keyboard, tunggu, OCR, jendela, Excel, logika
 app/storage/       penyimpanan macro, pengaturan, logger, riwayat run
+app/selftest.py    tes mandiri (MacroFlow.exe --self-test)
 tests/             unit test (pytest)
-tools/             skrip bantu, misalnya pembuat shortcut
+tools/             build_exe.py (build .exe) dan buat_shortcut.py
+docs/PANDUAN.md    panduan pengguna
 assets/            ikon aplikasi
 ```
 
