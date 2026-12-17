@@ -21,7 +21,7 @@ PHASES: tuple[tuple[str, bool], ...] = (
     ("Kerangka aplikasi, format JSON, simpan/muat, daftar step", True),
     ("Rekam & playback mouse/keyboard, F12, DPI awareness", True),
     ("Overlay picker, locator UIA & template gambar", True),
-    ("OCR dan semua step tunggu", False),
+    ("OCR dan semua step tunggu", True),
     ("Buka aplikasi & kontrol jendela", False),
     ("Excel dan loop per baris", False),
     ("Logika, penanganan error, laporan hasil", False),
@@ -179,7 +179,8 @@ class DashboardPage(QWidget):
     def _build_hotkeys(self) -> QFrame:
         frame, lay = _card("Hotkey global")
         row = QHBoxLayout()
-        self.badges = {"record": HotkeyBadge("F9", "Rekam / stop rekam"),
+        self.badges = {"wait": HotkeyBadge("F8", "Tunggu loading (saat rekam)"),
+                       "record": HotkeyBadge("F9", "Rekam / stop rekam"),
                        "pause": HotkeyBadge("F10", "Jeda / lanjut"),
                        "stop": HotkeyBadge("F12", "STOP DARURAT")}
         for badge in self.badges.values():
@@ -188,8 +189,9 @@ class DashboardPage(QWidget):
         self.hotkey_status = QLabel()
         self.hotkey_status.setWordWrap(True)
         lay.addWidget(self.hotkey_status)
-        lay.addWidget(_hint("Tes: tekan F9, F10, atau F12 di jendela mana pun. Kotak yang sesuai "
-                            "akan menyala hijau. Saat siap, F9 langsung mulai merekam."))
+        lay.addWidget(_hint("Tes: tekan F8, F9, F10, atau F12 di jendela mana pun. Kotak yang "
+                            "sesuai akan menyala hijau. Saat siap, F9 langsung mulai merekam. "
+                            "Saat merekam, F8 menyisipkan step tunggu sampai tombol/teks muncul."))
         lay.addStretch(1)
         self.set_hotkey_status(False, "Belum aktif.")
         return frame

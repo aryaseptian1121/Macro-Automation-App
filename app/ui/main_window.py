@@ -32,6 +32,7 @@ from app.ui.run_controller import STATE_LABELS, RunController
 from app.ui.step_editor import StepEditor
 from app.ui.step_list import StepListWidget
 from app.ui.theme import ACCENT, WARN_YELLOW
+from app.ui.wait_capture import WaitCapture
 
 log = get_logger("ui")
 
@@ -91,7 +92,10 @@ class MainWindow(QMainWindow):
         self.overlay = StatusOverlay()
         self.controller = RunController(paths.logs, {
             "record": settings.get("hotkey_record"), "pause": settings.get("hotkey_pause"),
-            "stop": settings.get("hotkey_stop")}, parent=self)
+            "stop": settings.get("hotkey_stop"), "wait": settings.get("hotkey_wait")},
+            parent=self)
+        self.wait_capture = WaitCapture(self._recording_macro_dir, parent_widget=None,
+                                        parent=self)
         self._minimized_for_run = False
         self._run_folder: str | None = None
 
@@ -449,6 +453,9 @@ class MainWindow(QMainWindow):
         c.recordCount.connect(self._on_record_count)
         c.hotkeyPressed.connect(self.dashboard.flash_hotkey)
         c.recordHotkey.connect(self.start_recording)
+        c.waitHotkey.connect(self.capture_wait_step)
+        self.wait_capture.stepReady.connect(self._on_wait_step_ready)
+        self.wait_capture.finished.connect(self._on_wait_capture_finished)
 
         d = self.dashboard
         d.recordRequested.connect(self.toggle_recording)
@@ -1100,13 +1107,59 @@ class MainWindow(QMainWindow):
             return
         self._run_folder = self.current_folder
         self.dashboard.set_record_count(0)
-        log.info("Merekam ke macro '%s'. F9 = berhenti, F10 = jeda.", self.macro.name)
+        log.info("Merekam ke macro '%s'. F9 = berhenti, F10 = jeda, %s = tunggu loading.",
+                 self.macro.name, self._wait_key())
         self._minimize_for_run()
+
+    # ------------------------------------------------- F8: tunggu loading
+    def _wait_key(self) -> str:
+        return str(self.settings.get("hotkey_wait") or "f8").upper()
+
+    def _recording_macro_dir(self) -> Path | None:
+        if self._run_folder is None:
+            return None
+        self.repo.assets_dir(self._run_folder)     # pastikan folder assets ada
+        return self.repo.folder_path(self._run_folder)
+
+    def capture_wait_step(self) -> None:
+        """F8 saat merekam: jeda rekaman lalu pilih tombol/teks yang ditunggu."""
+        if self.controller.state != "merekam" or self.wait_capture.active:
+            return
+        self.controller.toggle_pause()
+        try:
+            from app.core import winapi
+            self._wait_prev_hwnd = winapi.foreground_window()
+        except Exception:
+            self._wait_prev_hwnd = 0
+        self.overlay.show_banner("⏳ Tunggu loading — tarik kotak di tombol/teks yang ditunggu",
+                                 WARN_YELLOW)
+        log.info("%s: pilih tombol/teks yang ditunggu (Esc = batal).", self._wait_key())
+        if not self.wait_capture.start():
+            self._on_wait_capture_finished()
+
+    def _on_wait_step_ready(self, step: Step) -> None:
+        if self.controller.state in ("merekam", "jeda_rekam"):
+            self.controller.insert_recorded_step(step)
+            self.statusBar().showMessage(f"Step '{step.label}' ditambahkan ke rekaman.", 6000)
+
+    def _on_wait_capture_finished(self) -> None:
+        hwnd = getattr(self, "_wait_prev_hwnd", 0)
+        self._wait_prev_hwnd = 0
+        if hwnd:
+            # Kembalikan fokus ke aplikasi yang sedang direkam.
+            try:
+                from app.core import winapi
+                winapi.focus_window(hwnd)
+            except Exception as exc:
+                log.debug("Fokus jendela setelah F8 gagal: %s", exc)
+        if self.controller.state == "jeda_rekam":
+            self.controller.toggle_pause()
 
     def _on_record_count(self, count: int) -> None:
         self.dashboard.set_record_count(count)
         if self.controller.state == "merekam":
-            self.overlay.show_banner(f"● Merekam · {count} step — F9 stop · F10 jeda")
+            self.overlay.show_banner(f"● Merekam · {count} step — F9 stop · F10 jeda · "
+                                     f"{self._wait_key()} tunggu loading")
 
     def _on_record_finished(self, steps: list) -> None:
         self._restore_after_run()
@@ -1249,7 +1302,8 @@ class MainWindow(QMainWindow):
             for btn in (self.btn_dup, self.btn_rename, self.btn_delete, self.btn_export):
                 btn.setEnabled(False)
         if state == "merekam":
-            self.overlay.show_banner("● Merekam — F9 stop · F10 jeda")
+            self.overlay.show_banner(
+                f"● Merekam — F9 stop · F10 jeda · {self._wait_key()} tunggu loading")
         elif state == "jeda_rekam":
             self.overlay.show_banner("❚❚ Rekaman dijeda — F10 lanjut · F9 stop", WARN_YELLOW)
         elif state == "jeda_putar":

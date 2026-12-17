@@ -109,6 +109,10 @@ class StepBuilder:
         self._last_click: tuple[float, int, int] | None = None
         self._mods: set[str] = set()
         self._mod_used: set[str] = set()
+        # Kombinasi yang modifier-nya masih ditahan: (step, modifier, tombol).
+        # Tombol yang sama ditekan lagi tanpa melepas modifier = count + 1
+        # (misalnya Alt ditahan lalu Tab 3x).
+        self._combo: tuple[Step, frozenset[str], str] | None = None
         self._last_move: tuple[float, int, int] | None = None
 
     # ------------------------------------------------------------ util
@@ -157,6 +161,18 @@ class StepBuilder:
         handler = getattr(self, f"_on_{ev.kind}", None)
         if handler is not None:
             handler(ev)
+
+    def insert(self, step: Step, t: float) -> None:
+        """Sisipkan step buatan (misalnya tunggu loading) di posisi rekaman sekarang.
+
+        Waktu menunggu sebelum step ini TIDAK ditambahkan sebagai jeda step
+        sebelumnya: step tunggu itulah yang menggantikan jeda tetap.
+        """
+        self.steps.append(step)
+        self._last_end = t
+        self._last_kind = "insert"
+        self._last_click = None
+        self._combo = None
 
     def _on_resume(self, ev: RecEvent) -> None:
         # Waktu selama dijeda tidak dihitung sebagai jeda antar aksi.
@@ -257,9 +273,18 @@ class StepBuilder:
         combo_mods = self._mods - {"shift"}
         if combo_mods or (self._mods and not ev.char):
             self._mod_used |= self._mods
+            mods = frozenset(self._mods)
+            if (self._combo is not None and self.steps and self.steps[-1] is self._combo[0]
+                    and self._combo[1] == mods and self._combo[2] == key):
+                combo_step = self._combo[0]
+                combo_step.params["count"] = int(combo_step.params.get("count", 1)) + 1
+                self._extend(ev.t)
+                return
             step = new_step("hotkey")
             step.params["keys"] = combo_text(sorted(self._mods) + [key])
+            step.params["count"] = 1
             self._start_step(step, ev.t, "hotkey")
+            self._combo = (step, mods, key)
             return
         if ev.char and key not in ("enter", "tab"):
             self._mod_used |= self._mods
@@ -311,6 +336,7 @@ class StepBuilder:
         key = ev.key
         if key in MODIFIERS and key in self._mods:
             self._mods.discard(key)
+            self._combo = None
             # Alt atau Win ditekan sendirian (misalnya membuka menu Start).
             if key in ("alt", "win") and key not in self._mod_used:
                 self._press_key(key, ev.t)
@@ -391,6 +417,10 @@ class Recorder:
 
     def pause(self) -> None:
         self._paused.set()
+
+    def insert_step(self, step: Step) -> None:
+        """Thread-safe: step disisipkan sesuai urutan event yang sudah masuk."""
+        self._queue.put(("insert", step, time.monotonic()))
 
     def resume(self) -> None:
         if self._paused.is_set():
@@ -552,6 +582,12 @@ class Recorder:
             if item is None:
                 break
             try:
+                if isinstance(item, tuple) and item[0] == "insert":
+                    self.builder.insert(item[1], item[2])
+                    if self.on_count is not None:
+                        count = len(self.builder.steps)
+                        self.on_count(count)
+                    continue
                 if isinstance(item, tuple):
                     tag = item[0]
                     if tag in ("down", "scroll"):

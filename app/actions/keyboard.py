@@ -46,5 +46,6 @@ def run_hotkey(ctx: RunContext, step: Step) -> None:
         names = parse_combo(str(step.params.get("keys", "")))
     except KeyNameError as exc:
         raise StepError(str(exc)) from exc
-    ctx.log.info("Tekan kombinasi %s", combo_text(names))
-    ctx.backend.hotkey(names)
+    count = max(1, int(step.params.get("count", 1)))
+    ctx.log.info("Tekan kombinasi %s%s", combo_text(names), f" ×{count}" if count > 1 else "")
+    ctx.backend.hotkey(names, count)

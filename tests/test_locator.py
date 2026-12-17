@@ -126,7 +126,7 @@ def test_only_unusable_methods_is_clear_error():
     loc = make_locator([])
     with pytest.raises(TargetNotFound, match="tidak punya info elemen UIA.*tidak punya gambar"):
         loc.locate(click_params(locator_order=["uia", "image"]), timeout_s=0)
-    with pytest.raises(TargetNotFound, match="belum tersedia"):
+    with pytest.raises(TargetNotFound, match="tidak punya teks OCR"):
         loc.locate(click_params(locator_order=["ocr"]), timeout_s=0)
     with pytest.raises(TargetNotFound, match="kosong"):
         loc.locate(click_params(locator_order=[]), timeout_s=0)

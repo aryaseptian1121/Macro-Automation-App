@@ -306,3 +306,8 @@ def test_speed_clamped(tmp_path, speed):
     p = Player(macro, tmp_path, tmp_path, RunOptions(countdown_s=0, speed=speed),
                backend=FakeBackend(), locator=Locator(RunToken(), {}, lambda: [], own_pid=1))
     assert 0.5 <= p.ctx.speed <= 3.0
+
+
+def test_hotkey_with_repeat_count(tmp_path):
+    r, backend, _, _ = run([step("hotkey", keys="alt+tab", count=3)], tmp_path=tmp_path)
+    assert r.ok and ("hotkey", ("alt", "tab"), 3) in backend.calls

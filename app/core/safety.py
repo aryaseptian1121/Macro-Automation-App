@@ -89,7 +89,7 @@ class RunToken:
 
 
 class GlobalHotkeys:
-    """Hotkey global: rekam (F9), jeda (F10), stop darurat (F12).
+    """Hotkey global: rekam (F9), jeda (F10), stop darurat (F12), tunggu loading (F8).
 
     ``on_stop`` dipanggil dari thread hook, jadi harus cepat dan thread-safe.
     ``on_record``/``on_pause`` juga dari thread hook; bungkus dengan signal Qt
@@ -99,10 +99,13 @@ class GlobalHotkeys:
     def __init__(self, record_key: str = "f9", pause_key: str = "f10", stop_key: str = "f12",
                  on_record: Callable[[], None] | None = None,
                  on_pause: Callable[[], None] | None = None,
-                 on_stop: Callable[[], None] | None = None) -> None:
+                 on_stop: Callable[[], None] | None = None,
+                 wait_key: str = "f8",
+                 on_wait: Callable[[], None] | None = None) -> None:
         self.keys = {"record": record_key.lower(), "pause": pause_key.lower(),
-                     "stop": stop_key.lower()}
-        self.callbacks = {"record": on_record, "pause": on_pause, "stop": on_stop}
+                     "stop": stop_key.lower(), "wait": wait_key.lower()}
+        self.callbacks = {"record": on_record, "pause": on_pause, "stop": on_stop,
+                          "wait": on_wait}
         self._listener = None
         self._down: set[str] = set()
         self.error = ""

@@ -92,6 +92,11 @@ def main() -> int:
                                            or "Hotkey global tidak aktif.")
     window.dashboard.refresh_screen_info()
     window.show()
+    # Model OCR butuh ±5 detik untuk dimuat: siapkan di latar supaya step OCR
+    # pertama tidak tertahan. Aman karena numpy/OpenCV sudah dimuat di atas.
+    from PySide6.QtCore import QTimer
+    from app.core.ocr import warm_up_in_background
+    QTimer.singleShot(1500, warm_up_in_background)
     return app.exec()
 
 

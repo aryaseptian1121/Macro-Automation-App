@@ -4,7 +4,7 @@ Urutan metode diatur per step lewat ``params["locator_order"]``:
 
 - ``uia``      : elemen UI Automation (automation_id/name + control_type)
 - ``image``    : template matching OpenCV (ambang ``params["threshold"]``)
-- ``ocr``      : teks OCR                       (Fase 4)
+- ``ocr``      : teks OCR (``params["ocr_text"]``), persis dulu lalu mengandung
 - ``relative`` : koordinat relatif terhadap jendela target
 - ``absolute`` : koordinat layar saat direkam
 
@@ -37,7 +37,7 @@ POLL_S = 0.2
 FALLBACK_GRACE_S = 1.0
 AMBIGUOUS_PX = 8          # selisih jarak di bawah ini = sama dekat
 AMBIGUOUS_SCORE = 0.02    # selisih skor gambar di bawah ini = sama kuat
-NOT_YET = {"ocr": "Fase 4"}
+NOT_YET: dict[str, str] = {}
 STRONG = ("uia", "image", "ocr")
 FALLBACK = ("relative", "absolute")
 KNOWN = STRONG + FALLBACK
@@ -186,7 +186,8 @@ class Locator:
                  uia_finder: Callable[[int, str, str, str], list[Rect]] | None = None,
                  grab: Callable[[int, int, int, int], Any] | None = None,
                  screen_bounds: Callable[[], tuple[int, int, int, int]] | None = None,
-                 scale_at: Callable[[int, int], float] | None = None) -> None:
+                 scale_at: Callable[[int, int], float] | None = None,
+                 ocr: Callable[[Any, tuple[int, int]], list] | None = None) -> None:
         if list_windows is None:
             from app.core.winapi import list_windows as _lw
             list_windows = _lw
@@ -199,6 +200,7 @@ class Locator:
         self._grab = grab
         self._screen_bounds = screen_bounds
         self._scale_at = scale_at
+        self._ocr = ocr
         self._uia_client: Any = None
         self._uia_error = ""
         self._local = threading.local()
@@ -276,6 +278,8 @@ class Locator:
                 return "step tidak punya gambar template"
             if self.macro_dir is None:
                 return "folder macro tidak diketahui"
+        if method == "ocr" and not str(params.get("ocr_text") or "").strip():
+            return "step tidak punya teks OCR"
         if method == "relative" and not self.has_window_spec(params):
             return "step tidak punya info jendela"
         return ""
@@ -283,7 +287,8 @@ class Locator:
     def needs_visible_window(self, params: dict[str, Any]) -> bool:
         """True jika metode yang dipakai butuh jendela target terlihat di depan."""
         order = params.get("locator_order") or []
-        return any(m in ("uia", "image") and not self.inapplicable(m, params) for m in order)
+        return any(m in ("uia", "image", "ocr") and not self.inapplicable(m, params)
+                   for m in order)
 
     # ------------------------------------------------------------- UIA
     def _find_uia(self, hwnd: int, aid: str, name: str, ctype: str) -> list[Rect]:
@@ -445,6 +450,52 @@ class Locator:
         return Target(chosen[0], chosen[1], win.hwnd if win is not None else 0, "image",
                       win.title if win is not None else "", detail), ""
 
+    # -------------------------------------------------------------- OCR
+    def _read_ocr(self, image: Any, origin: tuple[int, int]) -> list:
+        if self._ocr is not None:
+            return self._ocr(image, origin)
+        from app.core.ocr import get_engine
+        return get_engine().read(image, origin)
+
+    def _try_ocr(self, params: dict[str, Any], point_key: str,
+                 rel_key: str) -> tuple[Target | None, str]:
+        from app.core.ocr import OcrError, find_text
+
+        win = None
+        if self.has_window_spec(params):
+            try:
+                win = self.find_window(*self.window_spec(params),
+                                       pos=self._recorded_pos(params, point_key))
+            except TargetNotFound as exc:
+                return None, str(exc)
+        text = str(params.get("ocr_text") or "").strip()
+        vl, vt, vw, vh = self._bounds()
+        left, top, right, bottom = vl, vt, vl + vw, vt + vh
+        if win is not None:
+            left, top = max(left, win.left), max(top, win.top)
+            right, bottom = min(right, win.right), min(bottom, win.bottom)
+        if right - left < 4 or bottom - top < 4:
+            return None, "area pencarian teks OCR terlalu kecil"
+        try:
+            shot = self._grab_region(left, top, right - left, bottom - top)
+            lines = self._read_ocr(shot, (left, top))
+        except OcrError as exc:
+            raise _Permanent(str(exc)) from exc
+        except Exception as exc:
+            return None, f"teks OCR tidak bisa dibaca: {exc}"
+        found = find_text(lines, text, "persis") or find_text(lines, text, "mengandung")
+        cands = [(m.center[0], m.center[1], m.similarity) for m in found]
+        if win is not None:
+            cands = [c for c in cands if _contains(win, (c[0], c[1]))]
+        where = f" di '{win.title}'" if win is not None else " di layar"
+        expected = self._expected(params, win, point_key, rel_key)
+        chosen, reason = pick_nearest(cands, expected, f"teks OCR “{text}”{where}")
+        if chosen is None:
+            return None, reason
+        detail = f"{len(cands)} cocok, dipilih yang terdekat" if len(cands) > 1 else ""
+        return Target(chosen[0], chosen[1], win.hwnd if win is not None else 0, "ocr",
+                      win.title if win is not None else "", detail), ""
+
     # ---------------------------------------------------- relatif/absolut
     def _try(self, method: str, params: dict[str, Any], point_key: str,
              rel_key: str) -> tuple[Target | None, str]:
@@ -452,6 +503,8 @@ class Locator:
             return self._try_uia(params, point_key, rel_key)
         if method == "image":
             return self._try_image(params, point_key, rel_key)
+        if method == "ocr":
+            return self._try_ocr(params, point_key, rel_key)
         if method == "relative":
             title, process, class_name = self.window_spec(params)
             try:

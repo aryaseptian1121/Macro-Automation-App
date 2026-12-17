@@ -36,8 +36,11 @@ class RunContext:
             raise StepError(str(exc)) from exc
 
 
-Executor = Callable[[RunContext, Step], None]
+# Executor biasa mengembalikan None. Step kondisi pembuka blok (CONDITIONS)
+# mengembalikan bool: True = isi blok dijalankan.
+Executor = Callable[[RunContext, Step], Any]
 EXECUTORS: dict[str, Executor] = {}
+CONDITIONS = frozenset({"if_text_exists"})
 
 
 def action(*type_names: str) -> Callable[[Executor], Executor]:
@@ -50,10 +53,6 @@ def action(*type_names: str) -> Callable[[Executor], Executor]:
 
 # Jenis step yang belum dikerjakan, beserta fasenya (untuk pesan error yang jelas).
 PLANNED_PHASE: dict[str, str] = {
-    **{t: "Fase 4" for t in ("ocr_wait_text", "ocr_click_text", "ocr_read_to_variable",
-                             "if_text_exists", "wait_text", "wait_text_gone", "wait_image",
-                             "wait_image_gone", "wait_pixel_color", "wait_window",
-                             "wait_screen_stable", "wait_file")},
     **{t: "Fase 5" for t in ("open_app", "focus_window", "maximize_window", "close_window")},
     **{t: "Fase 6" for t in ("excel_open", "excel_read_cell", "excel_write_cell",
                              "excel_for_each_row", "excel_find_row", "excel_append_row",
@@ -75,4 +74,4 @@ def get_executor(type_name: str) -> Executor:
 
 def load_all_actions() -> None:
     """Impor semua modul aksi supaya terdaftar di EXECUTORS."""
-    from app.actions import keyboard, mouse, wait  # noqa: F401
+    from app.actions import image, keyboard, mouse, ocr, wait  # noqa: F401

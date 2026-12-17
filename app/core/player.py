@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from app.actions.base import RunContext, StepError, get_executor, load_all_actions
+from app.actions.base import CONDITIONS, RunContext, StepError, get_executor, load_all_actions
 from app.core.locator import Locator
 from app.core.safety import RunToken, StopRequested
 from app.core.schema import Macro, Step, analyze_structure, type_label
@@ -178,6 +178,15 @@ class Player:
                 return j
         return len(self.steps) - 1
 
+    def _block_else(self, index: int) -> int | None:
+        """Index step 'else' milik blok yang dibuka di ``index``, atau None."""
+        depth = self.info.depths[index]
+        for j in range(index + 1, len(self.steps)):
+            s = self.steps[j]
+            if self.info.depths[j] == depth and s.type in ("else", "end"):
+                return j if s.type == "else" else None
+        return None
+
     def _run_range(self) -> None:
         i = self.options.start_index
         while i < len(self.steps):
@@ -188,33 +197,52 @@ class Player:
                     break
                 i = self._block_end(i) + 1
                 continue
+            if step.type == "else":
+                # Sampai di 'Selain itu' berarti cabang Jika sudah dijalankan.
+                i = self._block_end(i) + 1
+                continue
             if step.type in STRUCTURAL:
                 i += 1
+                continue
+            if step.type in CONDITIONS:
+                result = self._run_one(i)
+                if self.options.single_step:
+                    break
+                if result is True:
+                    i += 1
+                else:
+                    if not step.enabled:
+                        i = self._block_end(i) + 1  # blok nonaktif: lewati semuanya
+                        continue
+                    other = self._block_else(i)
+                    i = (other if other is not None else self._block_end(i)) + 1
                 continue
             self._run_one(i)
             if self.options.single_step:
                 break
             i += 1
 
-    def _run_one(self, index: int) -> None:
+    def _run_one(self, index: int) -> Any:
+        """Jalankan satu step. Mengembalikan hasil executor (None jika dilewati)."""
         step = self.steps[index]
         self.token.check()
         if not step.enabled:
             self.cb.step_state(index, "dilewati")
             log.info("Step %d (%s) nonaktif, dilewati.", index + 1, type_label(step.type))
-            return
+            return None
         self.cb.step_state(index, "mulai")
-        ok = self._execute_with_policy(index)
+        ok, value = self._execute_with_policy(index)
         if not ok:
-            return
+            return None
         self.executed += 1
         self.cb.step_state(index, "berhasil")
         delay = step.delay_after_ms / 1000.0 / self.ctx.speed
         if delay > 0 and not self.options.dry_run and not self.options.single_step:
             self.token.sleep(delay)
+        return value
 
-    def _execute_with_policy(self, index: int) -> bool:
-        """True jika berhasil; False jika gagal tapi dilewati (on_error=skip)."""
+    def _execute_with_policy(self, index: int) -> tuple[bool, Any]:
+        """(True, hasil) jika berhasil; (False, None) jika gagal tapi dilewati."""
         step = self.steps[index]
         attempts = 1 + step.retry
         if step.on_error == "retry":
@@ -224,8 +252,8 @@ class Player:
             self.token.check()
             try:
                 log.info("Step %d: %s", index + 1, type_label(step.type))
-                get_executor(step.type)(self.ctx, step)
-                return True
+                value = get_executor(step.type)(self.ctx, step)
+                return True, value
             except StopRequested:
                 raise
             except StepError as exc:
@@ -247,7 +275,7 @@ class Player:
 
         if step.on_error == "skip":
             log.warning("Step %d dilewati sesuai pengaturan 'Lewati step ini'.", index + 1)
-            return False
+            return False, None
         if step.on_error == "jalankan_blok":
             self._run_error_block(step.on_error_block, index)
             raise MacroFailed(f"{last_error} Blok error '{step.on_error_block}' sudah "

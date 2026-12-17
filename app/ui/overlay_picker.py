@@ -233,6 +233,7 @@ class ScreenPicker(QObject):
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self.mode = "point"
+        self.hint = ""              # teks bantuan khusus (kosong = bawaan)
         self.cursor: tuple[int, int] = (0, 0)
         self.surfaces: list[PickerSurface] = []
         self._press: tuple[int, int] | None = None
@@ -249,11 +250,12 @@ class ScreenPicker(QObject):
         self._repaint_timer.timeout.connect(self._repaint_all)
 
     # ----------------------------------------------------------- mulai
-    def start(self, mode: str, host: QWidget | None) -> None:
+    def start(self, mode: str, host: QWidget | None, hint: str = "") -> None:
         if self.active:
             return
         self.active = True
         self.mode = mode
+        self.hint = hint
         self._press = None
         self._host = host
         if host is not None:
@@ -312,6 +314,8 @@ class ScreenPicker(QObject):
         return normalize_rect(*self._press, *self.cursor)
 
     def help_text(self) -> str:
+        if self.hint:
+            return self.hint
         if self.mode == "rect":
             return "Tarik kotak area   ·   Esc / klik kanan = batal"
         return ("Klik titik target   ·   panah = geser 1 px   ·   Enter = pilih   ·   "

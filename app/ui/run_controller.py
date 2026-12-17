@@ -59,10 +59,12 @@ class RunController(QObject):
     recordCount = Signal(int)
     hotkeyPressed = Signal(str)         # record / pause / stop
     recordHotkey = Signal()             # F9 saat siap: UI memutuskan macro mana
+    waitHotkey = Signal()               # F8 saat merekam: sisipkan step tunggu
 
     _stopFromHook = Signal()
     _pauseFromHook = Signal()
     _recordFromHook = Signal()
+    _waitFromHook = Signal()
 
     def __init__(self, logs_dir: Path, hotkey_names: dict[str, str] | None = None,
                  parent: QObject | None = None) -> None:
@@ -79,19 +81,22 @@ class RunController(QObject):
         self._stopFromHook.connect(self._on_stop_hotkey)
         self._pauseFromHook.connect(self.toggle_pause)
         self._recordFromHook.connect(self._on_record_hotkey)
+        self._waitFromHook.connect(self._on_wait_hotkey)
 
         self.hotkeys = GlobalHotkeys(
             record_key=names.get("record", "f9"), pause_key=names.get("pause", "f10"),
-            stop_key=names.get("stop", "f12"),
-            on_record=self._hook_record, on_pause=self._hook_pause, on_stop=self._hook_stop)
+            stop_key=names.get("stop", "f12"), wait_key=names.get("wait", "f8"),
+            on_record=self._hook_record, on_pause=self._hook_pause, on_stop=self._hook_stop,
+            on_wait=self._hook_wait)
 
     # ------------------------------------------------------------- hotkey
     def start_hotkeys(self) -> bool:
         ok = self.hotkeys.start()
         if ok:
             k = self.hotkeys.keys
-            log.info("Hotkey global aktif: %s rekam/stop rekam, %s jeda, %s STOP DARURAT.",
-                     k["record"].upper(), k["pause"].upper(), k["stop"].upper())
+            log.info("Hotkey global aktif: %s rekam/stop rekam, %s jeda, %s STOP DARURAT, "
+                     "%s tunggu loading (saat merekam).", k["record"].upper(),
+                     k["pause"].upper(), k["stop"].upper(), k["wait"].upper())
         return ok
 
     def shutdown(self) -> None:
@@ -112,6 +117,15 @@ class RunController(QObject):
     def _hook_pause(self) -> None:
         self.hotkeyPressed.emit("pause")
         self._pauseFromHook.emit()
+
+    def _hook_wait(self) -> None:
+        self.hotkeyPressed.emit("wait")
+        self._waitFromHook.emit()
+
+    @Slot()
+    def _on_wait_hotkey(self) -> None:
+        if self.state == "merekam":
+            self.waitHotkey.emit()
 
     def _hook_record(self) -> None:
         self.hotkeyPressed.emit("record")
@@ -204,6 +218,11 @@ class RunController(QObject):
         self.token = None
         self._set_state("siap")
         self.runFinished.emit(result)
+
+    def insert_recorded_step(self, step: Step) -> None:
+        """Sisipkan step (misalnya tunggu loading) ke rekaman yang sedang berjalan."""
+        if self.recorder is not None:
+            self.recorder.insert_step(step)
 
     # -------------------------------------------------------------- umum
     @Slot()

@@ -207,7 +207,8 @@ TARGET_PARAMS: tuple[ParamSpec, ...] = (
 
 OCR_MATCH_PARAMS: tuple[ParamSpec, ...] = (
     P("area", "Area OCR", "rect", _rect(),
-      help="Lebar/tinggi 0 berarti seluruh layar utama."),
+      help="Lebar/tinggi 0 berarti seluruh layar utama. Pilih area sekecil mungkin: "
+           "OCR area kecil butuh kurang dari 1 detik, seluruh layar bisa 5-10 detik."),
     P("text", "Teks", "str", ""),
     P("match_mode", "Mode cocok", "choice", "mengandung", TEXT_MATCH_CHOICES),
     P("ignore_case", "Abaikan huruf besar/kecil", "bool", True),
@@ -273,6 +274,9 @@ STEP_TYPE_LIST: tuple[StepType, ...] = (
     )),
     StepType("hotkey", "Keyboard", "Kombinasi tombol", "Tekan kombinasi tombol sekaligus.", (
         P("keys", "Kombinasi", "str", "ctrl+s", help="Pisahkan dengan +, contoh ctrl+shift+s."),
+        P("count", "Jumlah tekan tombol terakhir", "int", 1, minimum=1, maximum=50,
+          help="Ctrl/Alt/Shift/Win tetap ditahan selama tombol terakhir ditekan berulang. "
+               "Contoh alt+tab 3x = pindah ke jendela ketiga."),
     )),
     # ---------------- OCR ----------------
     StepType("ocr_wait_text", "OCR", "Tunggu teks (OCR)",
@@ -822,7 +826,7 @@ _SUMMARIES: dict[str, Callable[[dict[str, Any]], str]] = {
     "type_text": lambda p: f"“{_short(p.get('text', ''))}”"
                            + (" (clipboard)" if p.get("use_clipboard") else ""),
     "press_key": lambda p: f"{p.get('key', '')}" + (f" ×{p['count']}" if p.get("count", 1) > 1 else ""),
-    "hotkey": lambda p: str(p.get("keys", "")),
+    "hotkey": lambda p: str(p.get("keys", "")) + (f" ×{p['count']}" if p.get("count", 1) > 1 else ""),
     "ocr_wait_text": lambda p: f"“{_short(p.get('text', ''))}” di {_area_summary(p.get('area'))}",
     "ocr_click_text": lambda p: f"“{_short(p.get('text', ''))}” di {_area_summary(p.get('area'))}",
     "ocr_read_to_variable": lambda p: f"{_area_summary(p.get('area'))} → {{{{{p.get('variable', '')}}}}}",

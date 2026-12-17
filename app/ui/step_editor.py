@@ -266,6 +266,7 @@ class TargetPreview(QFrame):
 class StepEditor(QWidget):
     stepEdited = Signal(object, str)  # Step baru, merge_key
     _testDone = Signal(object, str)   # Target atau None, pesan error
+    _areaTestDone = Signal(bool, str, object)  # berhasil?, pesan, titik (x, y) atau None
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -280,6 +281,7 @@ class StepEditor(QWidget):
         self._picker = ScreenPicker(self)
         self._picker.finished.connect(self._on_pick_finished)
         self._testDone.connect(self._on_test_done)
+        self._areaTestDone.connect(self._on_area_test_done)
 
         self.title = QLabel("Tidak ada step terpilih")
         self.title.setObjectName("stepTypeTitle")
@@ -362,6 +364,9 @@ class StepEditor(QWidget):
                     preview.deleteLater()
             if st is not None and st.param("locator_order") is not None:
                 lay.addWidget(self._build_target_tools())
+            elif st is not None and st.param("area") is not None and (
+                    st.param("image") or st.param("text") or st.param("variable")):
+                lay.addWidget(self._build_area_tools(st.param("image") is not None))
             lay.addWidget(self._build_common(step, structural=bool(st and st.structural)))
             if st is None:
                 raw = QPlainTextEdit(json.dumps(step.params, ensure_ascii=False, indent=2))
@@ -668,6 +673,53 @@ class StepEditor(QWidget):
         lay.addWidget(test, 1)
         return box
 
+    def _build_area_tools(self, is_image: bool) -> QWidget:
+        box = QFrame()
+        lay = QHBoxLayout(box)
+        lay.setContentsMargins(0, 2, 0, 6)
+        btn = QPushButton("🔍 Tes cari gambar di area" if is_image else "🔍 Tes baca teks di area")
+        btn.setObjectName("testAreaButton")
+        btn.setToolTip("Periksa area sekarang juga (sekali) dan tampilkan hasilnya. "
+                       "Tidak ada klik.")
+        btn.clicked.connect(self.test_area)
+        lay.addWidget(btn, 1)
+        return box
+
+    def test_area(self) -> None:
+        if self._busy or self._step is None:
+            return
+        self._busy = True
+        self._show_status("Memeriksa area…")
+        step = self._step.copy()
+        host = self._host()
+        self._test_host = (host, host.windowState()) if host is not None else None
+        if host is not None:
+            host.showMinimized()
+        macro_dir = self._macro_dir
+        QTimer.singleShot(SETTLE_MS if host is not None else 0,
+                          lambda: threading.Thread(target=self._run_area_test, name="tes-area",
+                                                   daemon=True,
+                                                   args=(step, macro_dir)).start())
+
+    def _run_area_test(self, step: Step, macro_dir: Path | None) -> None:
+        """Jalan di thread terpisah: periksa area sekali, tanpa klik."""
+        try:
+            ok, text, point = area_test(step, macro_dir)
+        except Exception as exc:
+            log.exception("Tes area gagal")
+            ok, text, point = False, f"Error: {exc}", None
+        self._areaTestDone.emit(ok, text, point)
+
+    def _on_area_test_done(self, ok: bool, text: str, point: Any) -> None:
+        (log.info if ok else log.warning)("Tes area: %s", text)
+        self._show_status(("✔ " if ok else "✖ ") + text, error=not ok)
+        delay = 200
+        if point is not None:
+            self._marker = TargetMarker(ok=ok)
+            self._marker.show_at(int(point[0]), int(point[1]))
+            delay = 1900
+        QTimer.singleShot(delay, self._finish_test)
+
     @staticmethod
     def _with_pick_button(widget: QWidget, text: str, tip: str, slot,
                           below: bool = False) -> QWidget:
@@ -854,6 +906,47 @@ class StepEditor(QWidget):
             return
         setattr(self._step, name, value)
         self.stepEdited.emit(self._step.copy(), f"{self._step.id}:@{name}")
+
+
+def area_test(step: Step, macro_dir: Path | None) -> tuple[bool, str, Any]:
+    """Periksa area step sekali: OCR atau gambar. Mengembalikan (berhasil, pesan, titik)."""
+    from app.core import image_match as im
+    from app.core import screen
+    from app.core.ocr import find_text, get_engine, joined_text
+
+    p = step.params
+    left, top, w, h = screen.area_rect(p.get("area"))
+    img = screen.grab(left, top, w, h)
+    where = f"area ({left}, {top}) {w}×{h}"
+    if "image" in p:
+        rel = str(p.get("image") or "")
+        if not rel or macro_dir is None:
+            return False, "Belum ada gambar template.", None
+        tpl = im.to_gray(im.read_image(macro_dir / rel))
+        thr = float(p.get("threshold", 0.85))
+        best = im.find_matches(im.to_gray(img), tpl, -1.0, max_results=1)
+        if not best:
+            return False, f"Gambar lebih besar dari {where}.", None
+        m = best[0]
+        th, tw = tpl.shape[:2]
+        point = (left + m.x + tw // 2, top + m.y + th // 2)
+        if m.score >= thr:
+            return True, f"Gambar terlihat di {point}, skor {m.score:.2f} (ambang {thr:.2f}).", point
+        return False, (f"Gambar tidak terlihat di {where}: kecocokan terbaik {m.score:.2f}, "
+                       f"di bawah ambang {thr:.2f}."), None
+    lines = get_engine().read(img, (left, top))
+    seen = joined_text(lines, float(p.get("min_confidence", 0.0))).strip()
+    seen_text = f"Terbaca: “{' '.join(seen.split())[:160]}”" if seen else "Tidak ada teks terbaca."
+    text = str(p.get("text", "") or "")
+    if "text" in p and text.strip():
+        found = find_text(lines, text, str(p.get("match_mode", "mengandung")),
+                          bool(p.get("ignore_case", True)),
+                          float(p.get("min_confidence", 0.5)), float(p.get("similarity", 0.8)))
+        if found:
+            return True, (f"Teks “{text}” terlihat {len(found)} kali, pertama di "
+                          f"{found[0].center}. {seen_text}"), found[0].center
+        return False, f"Teks “{text}” tidak terlihat di {where}. {seen_text}", None
+    return bool(seen), f"{where}. {seen_text}", None
 
 
 def import_image_to_macro(src: Path, macro_dir: Path) -> str:

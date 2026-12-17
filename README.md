@@ -17,7 +17,7 @@ Masih dalam pengembangan. Fase yang sudah selesai:
 - [x] **Fase 1:** kerangka aplikasi, format JSON, simpan/muat, daftar step.
 - [x] **Fase 2:** rekam dan playback mouse dan keyboard, STOP DARURAT F12, DPI awareness.
 - [x] **Fase 3:** overlay picker, locator UIA dan template gambar.
-- [ ] Fase 4: OCR dan semua step tunggu.
+- [x] **Fase 4:** OCR dan semua step tunggu.
 - [ ] Fase 5: buka aplikasi dan kontrol jendela.
 - [ ] Fase 6: Excel dan loop per baris.
 - [ ] Fase 7: logika, penanganan error, laporan hasil.
@@ -29,10 +29,15 @@ Masih dalam pengembangan. Fase yang sudah selesai:
   antar aksi. Ketikan beruntun digabung menjadi satu step.
 - Putar ulang dengan kecepatan 0.5x sampai 3x, hitung mundur, jeda/lanjut, jalankan
   satu step, mulai dari step terpilih, dan mode dry run.
-- Hotkey global F9/F10/F12. F12 menghentikan playback dan melepas semua tombol.
+- Hotkey global F8/F9/F10/F12. F12 menghentikan playback dan melepas semua tombol.
+- F8 saat merekam menyisipkan step "tunggu loading" sampai tombol/teks muncul.
+- Shortcut keyboard berulang (tahan Alt, Tab 3x) direkam dan diputar persis.
 - Target klik dicari lewat elemen UIA dan gambar template, dengan koordinat relatif
   jendela sebagai cadangan. Tidak pernah mengklik jika target tidak ditemukan.
 - Overlay pilih titik/area di layar dengan kaca pembesar, dan tombol Tes Cari Target.
+- OCR offline (RapidOCR): tunggu teks, klik teks, baca teks ke variabel, dan blok
+  "Jika teks ada".
+- Step tunggu: gambar muncul/hilang, warna piksel, jendela, layar diam, dan file.
 - Mendukung banyak monitor dan skala layar (DPI Per-Monitor V2).
 - Variabel rahasia (misalnya password) disimpan di Windows Credential Manager, tidak
   pernah di file macro.
@@ -87,11 +92,36 @@ dan progres fase. Tab **Editor** berisi daftar macro, daftar step, dan editor st
 
 | Tombol | Fungsi (berlaku di jendela mana pun)                         |
 |--------|--------------------------------------------------------------|
+| F8     | Saat merekam: sisipkan step "tunggu loading" (lihat di bawah) |
 | F9     | Mulai merekam / berhenti merekam                             |
 | F10    | Jeda / lanjutkan rekam atau playback                         |
 | F12    | STOP DARURAT: hentikan playback dan lepas semua tombol       |
 
 Saat rekam/play jendela MacroFlow mengecil dan pita status muncul di atas layar.
+
+### Tunggu loading saat merekam (F8)
+
+Jika di tengah rekaman aplikasi sedang loading, tunggu sampai tombol atau teks yang
+dituju muncul, lalu tekan **F8**:
+
+1. Rekaman otomatis dijeda dan layar meredup.
+2. Tarik kotak di sekitar tombol/teks yang baru muncul (Esc = batal).
+3. Pilih **Tunggu gambar ini muncul** atau **Tunggu teks “…” muncul** (teks dibaca
+   otomatis dengan OCR).
+4. Rekaman lanjut. Lanjutkan klik tombol tersebut seperti biasa.
+
+Saat diputar, macro menunggu sampai tombol/teks itu terlihat (paling lama 60 detik,
+bisa diubah di editor step) lalu baru lanjut. Lama loading saat merekam tidak disimpan
+sebagai jeda tetap, jadi macro tetap cepat saat loading singkat dan tetap aman saat
+loading lama.
+
+### Shortcut keyboard berulang (Alt+Tab 2x, 3x, …)
+
+Shortcut seperti Ctrl+C, Alt+F4, atau Win+D direkam sebagai step **Kombinasi tombol**.
+Jika tombol pengubah ditahan lalu tombol terakhir ditekan beberapa kali (misalnya tahan
+Alt lalu Tab 3 kali), hasilnya satu step `alt+tab ×3` yang diputar dengan cara yang
+sama: Alt ditahan, Tab ditekan 3 kali, lalu Alt dilepas. Jumlahnya bisa diubah di
+kolom **Jumlah tekan tombol terakhir** pada editor step.
 Centang **Dry run** untuk menjalankan macro tanpa klik/ketik sungguhan.
 
 ## Mencari target klik
@@ -106,9 +136,10 @@ menurut **Urutan pencarian target** di editor step (bisa diubah per step):
 2. **Gambar template**: dicari di jendela target dengan OpenCV (ambang default 0.85).
    Jika skala layar berbeda dari saat direkam (100/125/150 %), gambar diskalakan otomatis.
    Gambar yang hampir satu warna ditolak karena bisa cocok di mana saja.
-3. **Teks OCR**: menyusul di Fase 4.
+3. **Teks OCR**: jika parameter "Teks OCR" diisi, teks dicari di jendela target (yang
+   persis sama didahulukan, lalu yang mengandung).
 4. **Koordinat relatif jendela** dan **koordinat layar**: cadangan. Jika berada setelah
-   UIA/gambar, cadangan baru dipakai setelah metode utama diberi waktu 1 detik.
+   UIA/gambar/OCR, cadangan baru dipakai setelah metode utama diberi waktu 1 detik.
 
 Jika ada beberapa kecocokan, dipilih yang terdekat dengan posisi rekaman. Jika dua
 kecocokan sama dekat, step dianggap gagal. Jendela target dibawa ke depan sebelum
@@ -128,6 +159,36 @@ Di editor step (jenis klik, drag, scroll, gerak mouse):
 Di overlay: klik untuk memilih titik, tarik untuk memilih area, tombol panah menggeser
 kursor 1 piksel (Shift = 10 piksel), Enter memilih titik di kursor, Esc atau klik kanan
 membatalkan.
+
+## OCR dan step tunggu
+
+OCR berjalan offline: model ikut terpasang di paket `rapidocr`. Mesin OCR dimuat di latar
+beberapa detik setelah aplikasi dibuka. Sebelum dibaca, gambar diubah ke grayscale dan
+diperbesar 2x.
+
+| Step | Fungsi |
+|------|--------|
+| Tunggu teks (OCR) / Tunggu teks muncul | Tunggu sampai teks terbaca di area |
+| Tunggu teks hilang | Tunggu sampai teks tidak terbaca lagi |
+| Klik teks (OCR) | Cari teks lalu klik bagian teks itu (bisa pilih kemunculan ke-N) |
+| Baca teks ke variabel | Simpan teks di area ke variabel, opsional diambil dengan regex |
+| Jika teks ada | Blok: isi dijalankan jika teks terlihat sebelum batas waktu; boleh punya "Selain itu" |
+| Tunggu gambar muncul / hilang | Template matching di area |
+| Tunggu warna piksel | Warna #RRGGBB dengan toleransi |
+| Tunggu jendela | Jendela muncul, aktif, atau tertutup (judul mengandung/persis/regex) |
+| Tunggu layar diam | Area tidak berubah selama waktu tertentu |
+| Tunggu file | File muncul (ukurannya sudah tidak berubah) atau hilang; boleh pola `*.pdf` |
+
+- Mode cocok teks: **persis**, **mengandung**, atau **mirip** (toleran salah baca OCR).
+- Semua step tunggu memeriksa ulang setiap "Interval cek", bisa dihentikan F12, dan
+  gagal dengan pesan jelas saat batas waktu habis. Batas waktu 0 = tanpa batas.
+- Saat **dry run**, kondisi tunggu hanya diperiksa sekali dan dicatat di log.
+- Tombol **🔍 Tes baca teks di area** / **Tes cari gambar di area** memeriksa area sekali
+  dan menampilkan teks yang terbaca, tanpa mengklik.
+- **Pilih area sekecil mungkin.** OCR area kecil butuh kurang dari 1 detik, seluruh layar
+  bisa 5-10 detik. Log memberi peringatan jika suatu area lambat dibaca.
+- Step klik biasa juga bisa mencari target lewat teks: isi **Teks OCR** dan centang
+  "Teks OCR" di urutan pencarian.
 
 ## Menjalankan tes
 

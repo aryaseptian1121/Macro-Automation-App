@@ -132,14 +132,31 @@ class PynputBackend:
             if i + 1 < count:
                 time.sleep(0.02)
 
-    def hotkey(self, names: list[str]) -> None:
+    def hotkey(self, names: list[str], count: int = 1) -> None:
+        """Tahan semua tombol kecuali yang terakhir, tekan tombol terakhir ``count`` kali.
+
+        Contoh alt+tab ×3: Alt ditahan, Tab ditekan 3 kali, lalu Alt dilepas,
+        sehingga Windows berpindah ke jendela ketiga seperti saat dilakukan manual.
+        """
         keys = [pynput_key(n) for n in names]
+        if not keys:
+            return
+        mods, last = keys[:-1], keys[-1]
+        count = max(1, int(count))
         pressed: list[Any] = []
         try:
-            for key in keys:
+            for key in mods:
                 self._press(key)
                 pressed.append(key)
-                time.sleep(0.01)
+                time.sleep(0.02)
+            for i in range(count):
+                self._press(last)
+                time.sleep(0.02)
+                self._release(last)
+                if i + 1 < count:
+                    time.sleep(0.12)  # beri waktu pengalih jendela/menu bereaksi
+            if count > 1 and mods:
+                time.sleep(0.15)
         finally:
             for key in reversed(pressed):
                 self._release(key)
@@ -209,8 +226,11 @@ class DryRunBackend:
         parse_combo(name)  # validasi nama tombol
         self._note("key", name, count)
 
-    def hotkey(self, names):
-        self._note("hotkey", tuple(names))
+    def hotkey(self, names, count=1):
+        if count == 1:
+            self._note("hotkey", tuple(names))
+        else:
+            self._note("hotkey", tuple(names), count)
 
     def focus_window(self, hwnd):
         self._note("focus", hwnd)

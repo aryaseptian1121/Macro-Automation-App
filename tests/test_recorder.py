@@ -226,3 +226,22 @@ def test_click_outside_uia_rect_keeps_offset_unknown():
     (s,) = f.steps
     assert s.params["uia_size"] == {"x": 0, "y": 0}
     assert s.params["image_scale"] == 0.0
+
+
+def test_alt_tab_held_counts_presses_in_one_step():
+    f = Feeder()
+    f.key(1.0, "alt")
+    f.key(1.1, "tab")
+    f.key(1.3, "tab")
+    f.key(1.5, "tab")
+    f.key_up(1.7, "alt")
+    f.key(2.0, "alt")
+    f.key(2.1, "tab")
+    f.key_up(2.2, "alt")
+    f.key(3.0, "ctrl")
+    f.key(3.1, "c")
+    f.key(3.2, "c")
+    f.key_up(3.3, "ctrl")
+    steps = f.steps
+    assert [(s.type, s.params.get("keys"), s.params.get("count")) for s in steps] == [
+        ("hotkey", "alt+tab", 3), ("hotkey", "alt+tab", 1), ("hotkey", "ctrl+c", 2)]
