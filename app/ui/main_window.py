@@ -256,6 +256,12 @@ class MainWindow(QMainWindow):
         m_run.addSeparator()
         m_run.addAction(self.act_dry_run)
         m_run.addSeparator()
+        self.act_report = m_run.addAction("Buka laporan terakhir")
+        self.act_report.setToolTip("Buka laporan HTML run terakhir (folder logs/laporan)")
+        self.act_report.triggered.connect(self.open_latest_report)
+        act_report_dir = m_run.addAction("Buka folder laporan")
+        act_report_dir.triggered.connect(self.open_report_folder)
+        m_run.addSeparator()
         m_run.addAction(self.act_demo)
 
         m_view = mb.addMenu("&Tampilan")
@@ -1050,6 +1056,28 @@ class MainWindow(QMainWindow):
         target = self.repo.folder_path(folder) if folder else self.paths.macros
         os.startfile(str(target))  # type: ignore[attr-defined]
 
+    # ------------------------------------------------------------ laporan
+    def _open_path(self, path: Path) -> None:
+        try:
+            os.startfile(str(path))  # type: ignore[attr-defined]
+        except OSError as exc:
+            QMessageBox.warning(self, "Tidak bisa dibuka", f"{path}\n\n{exc}")
+
+    def open_latest_report(self) -> None:
+        from app.core.report import latest_report
+        path = latest_report(self.paths.logs)
+        if path is None:
+            QMessageBox.information(self, "Belum ada laporan",
+                                    "Laporan dibuat setelah macro dijalankan.")
+            return
+        self._open_path(path)
+
+    def open_report_folder(self) -> None:
+        from app.core.report import report_dir
+        folder = report_dir(self.paths.logs)
+        folder.mkdir(parents=True, exist_ok=True)
+        self._open_path(folder)
+
     def _show_about(self) -> None:
         QMessageBox.about(
             self, "Tentang MacroFlow",
@@ -1258,15 +1286,30 @@ class MainWindow(QMainWindow):
         self._update_perf()
         self.dashboard.set_last_result(result)
         self._record_run(result)
+        report = " Laporan: Jalankan → Buka laporan terakhir." if result.report else ""
         if result.status == "berhasil":
-            self.statusBar().showMessage(f"Macro selesai dalam {result.duration_s:.1f} detik.",
-                                         8000)
+            self.statusBar().showMessage(
+                f"{result.message} ({result.duration_s:.1f} detik).{report}", 10000)
         elif result.status == "dihentikan":
-            self.statusBar().showMessage(f"Macro dihentikan: {result.message}", 8000)
+            self.statusBar().showMessage(f"Macro dihentikan: {result.message}.{report}", 10000)
         else:
             where = f"Step {result.failed_index + 1}: " if result.failed_index >= 0 else ""
             extra = f"\n\nScreenshot: {result.screenshot}" if result.screenshot else ""
-            QMessageBox.warning(self, "Macro gagal", f"{where}{result.message}{extra}")
+            text = f"{where}{result.message}{extra}"
+            if not result.report:
+                QMessageBox.warning(self, "Macro gagal", text)
+                return
+            # Tidak memblokir: jendela tetap responsif selama pesan terbuka.
+            box = QMessageBox(QMessageBox.Icon.Warning, "Macro gagal", text,
+                              parent=self)
+            box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+            box.addButton("Tutup", QMessageBox.ButtonRole.AcceptRole)
+            btn_report = box.addButton("Buka laporan", QMessageBox.ButtonRole.ActionRole)
+            report_path = Path(result.report)
+            box.buttonClicked.connect(
+                lambda b: self._open_path(report_path) if b is btn_report else None)
+            self._failure_box = box
+            box.open()
 
     def _on_state_changed(self, state: str) -> None:
         ready = state == "siap"

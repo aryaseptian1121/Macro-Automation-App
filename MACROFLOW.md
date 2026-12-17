@@ -113,7 +113,7 @@ Step yang sedang jalan disorot. Jendela mengecil saat rekam dan play. Ada import
 - [x] 4. OCR dan semua step tunggu.
 - [x] 5. Buka aplikasi dan kontrol jendela.
 - [x] 6. Excel dan loop per baris.
-- [ ] 7. Logika, penanganan error, laporan hasil.
+- [x] 7. Logika, penanganan error, laporan hasil.
 - [ ] 8. Unit test, build .exe dengan PyInstaller (pastikan model OCR ikut terbawa), panduan pengguna.
 
 ## Kriteria lulus

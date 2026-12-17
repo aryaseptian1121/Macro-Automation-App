@@ -12,6 +12,7 @@ Aturan penting:
 """
 from __future__ import annotations
 
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -22,6 +23,7 @@ from app.actions.base import (CONDITIONS, LOOPS, LoopDriver, RunContext, StepErr
                               get_executor, load_all_actions)
 from app.core.locator import Locator
 from app.core.safety import RunToken, StopRequested
+from app.core.report import StepRecord, report_paths, write_report
 from app.core.schema import Macro, Step, analyze_structure, type_label
 from app.core.variables import VariableStore
 from app.storage.logger import get_logger
@@ -29,6 +31,7 @@ from app.storage.logger import get_logger
 log = get_logger("player")
 
 STRUCTURAL = ("else", "end")
+MAX_RECORDS = 20_000          # batas catatan step di laporan (loop sangat panjang)
 
 
 @dataclass
@@ -49,6 +52,7 @@ class RunResult:
     failed_steps: list[int] = field(default_factory=list)
     duration_s: float = 0.0
     screenshot: str = ""
+    report: str = ""            # path laporan HTML (kosong jika tidak dibuat)
 
     @property
     def ok(self) -> bool:
@@ -59,6 +63,9 @@ class RunResult:
 class PlayerCallbacks:
     countdown: Callable[[int], None] = lambda n: None
     step_state: Callable[[int, str], None] = lambda i, s: None  # mulai/berhasil/gagal/dilewati
+    # Kotak pesan (judul, pesan, jenis info/peringatan/tanya) → jawaban ok/ya/tidak.
+    # None = tidak ada UI; step pesan memakai jawaban bawaan.
+    ask: Callable[[str, str, str], str] | None = None
 
 
 class MacroFailed(Exception):
@@ -89,8 +96,10 @@ class Player:
     def __init__(self, macro: Macro, macro_dir: Path, logs_dir: Path, options: RunOptions,
                  token: RunToken | None = None, backend: Any = None,
                  locator: Locator | None = None, callbacks: PlayerCallbacks | None = None,
-                 screenshot: Callable[[Path, int], str] = take_failure_screenshot) -> None:
+                 screenshot: Callable[[Path, int], str] = take_failure_screenshot,
+                 depth: int = 0) -> None:
         load_all_actions()
+        self.depth = depth
         self.macro = macro
         self.steps: list[Step] = macro.steps
         self.logs_dir = Path(logs_dir)
@@ -109,12 +118,37 @@ class Player:
                                        macro_dir=Path(macro_dir)),
             variables=VariableStore(macro.id, macro.variables), log=log,
             dry_run=options.dry_run, speed=min(3.0, max(0.5, float(options.speed))))
+        self.ctx.extra["_player"] = self
         self.executed = 0
         self.failed_steps: list[int] = []
+        self.records: list[StepRecord] = []
+        self.records_dropped = 0
+        self._contexts: list[str] = []
+        self._step_started = (datetime.now(), time.monotonic())
+        self.report_thread: threading.Thread | None = None
+
+    def spawn(self, macro: Macro, macro_dir: Path) -> "Player":
+        """Player untuk macro lain (step 'Jalankan macro lain'), berbagi stop dan input."""
+        sub = Player(macro, macro_dir, self.logs_dir,
+                     RunOptions(countdown_s=0, dry_run=self.options.dry_run,
+                                speed=self.ctx.speed),
+                     token=self.token, backend=self.backend, locator=self.ctx.locator,
+                     callbacks=PlayerCallbacks(ask=self.cb.ask), screenshot=self.screenshot,
+                     depth=self.depth + 1)
+        for key in ("grab", "area_rect", "ocr", "pixel", "foreground", "winops", "launch",
+                    "backups_dir"):
+            if key in self.ctx.extra:
+                sub.ctx.extra[key] = self.ctx.extra[key]
+        parent = self.ctx.variables
+        for key, value in parent.values.items():
+            if key not in parent.secret_names:
+                sub.ctx.variables.set(key, value)
+        return sub
 
     # ------------------------------------------------------------ utama
     def run(self) -> RunResult:
         start = time.monotonic()
+        started_at = datetime.now()
         result = RunResult(status="berhasil")
         mode = " (dry run, tanpa input sungguhan)" if self.options.dry_run else ""
         try:
@@ -143,7 +177,45 @@ class Player:
         result.failed_steps = list(self.failed_steps)
         result.duration_s = time.monotonic() - start
         self._log_result(result)
+        if self.depth == 0 and not self.options.single_step and self.records:
+            result.report = self._write_report(started_at, result)
         return result
+
+    def _write_report(self, started_at: datetime, result: RunResult) -> str:
+        """Tulis laporan di thread latar (menutup file bisa lambat karena antivirus)."""
+        try:
+            paths = report_paths(self.logs_dir, self.macro.name, started_at)
+        except OSError as exc:
+            log.warning("Laporan run tidak bisa ditulis: %s", exc)
+            return ""
+        records, dropped = list(self.records), self.records_dropped
+
+        def work() -> None:
+            try:
+                write_report(self.logs_dir, self.macro.name, started_at, result.status,
+                             result.message, result.duration_s, records, dropped,
+                             self.options.dry_run, paths=paths)
+            except OSError as exc:
+                log.warning("Laporan run tidak bisa ditulis: %s", exc)
+
+        self.report_thread = threading.Thread(target=work, name="laporan-run")
+        self.report_thread.start()
+        log.info("Laporan run: %s", paths[0])
+        return str(paths[0])
+
+    # ------------------------------------------------------------- laporan
+    def _record(self, index: int, status: str, message: str = "") -> None:
+        if self.depth > 0:
+            return
+        if len(self.records) >= MAX_RECORDS:
+            self.records_dropped += 1
+            return
+        started, t0 = self._step_started
+        step = self.steps[index]
+        name = type_label(step.type) + (f" – {step.label}" if step.label else "")
+        self.records.append(StepRecord(index, name, status, started,
+                                       time.monotonic() - t0 if status != "dilewati" else 0.0,
+                                       message, " / ".join(self._contexts)))
 
     def _run_cleanups(self) -> None:
         """Penutup dari aksi (misalnya simpan dan tutup workbook Excel)."""
@@ -248,11 +320,21 @@ class Player:
 
     def _run_loop(self, index: int, end: int, driver: LoopDriver) -> None:
         """Jalankan isi blok pengulang (step index+1 .. end-1) sesuai driver."""
-        for label in driver:
+        iterator = iter(driver)
+        while True:
+            self._step_started = (datetime.now(), time.monotonic())
+            try:
+                label = next(iterator)
+            except StopIteration:
+                break
+            except StepError as exc:
+                # Error dari pengulang sendiri (misalnya batas putaran habis).
+                self._fail_loop(index, str(exc))
             self.token.check()
             if label:
                 log.info("Step %d: putaran %s", index + 1, label)
             failed_before = len(self.failed_steps)
+            self._contexts.append(str(label))
             try:
                 self._run_seq(index + 1, end)
             except StopRequested:
@@ -263,6 +345,8 @@ class Player:
                     raise
                 driver.iteration_failed(str(exc))
                 continue
+            finally:
+                self._contexts.pop()
             if len(self.failed_steps) > failed_before:
                 rows = ", ".join(str(j + 1) for j in self.failed_steps[failed_before:])
                 if driver.continue_on_error:
@@ -271,19 +355,31 @@ class Player:
             driver.iteration_ok()
         driver.finished()
 
+    def _fail_loop(self, index: int, message: str) -> None:
+        shot = "" if self.options.dry_run else self.screenshot(self.logs_dir, index)
+        log.error("Step %d (%s) gagal: %s", index + 1, type_label(self.steps[index].type),
+                  message)
+        self.cb.step_state(index, "gagal")
+        self.failed_steps.append(index)
+        self._record(index, "gagal", message)
+        raise MacroFailed(message, index, shot)
+
     def _run_one(self, index: int) -> Any:
         """Jalankan satu step. Mengembalikan hasil executor (None jika dilewati)."""
         step = self.steps[index]
         self.token.check()
+        self._step_started = (datetime.now(), time.monotonic())
         if not step.enabled:
             self.cb.step_state(index, "dilewati")
             log.info("Step %d (%s) nonaktif, dilewati.", index + 1, type_label(step.type))
+            self._record(index, "dilewati", "Step nonaktif")
             return None
         self.cb.step_state(index, "mulai")
         ok, value = self._execute_with_policy(index)
         if not ok:
             return None
         self.executed += 1
+        self._record(index, "berhasil")
         self.cb.step_state(index, "berhasil")
         delay = step.delay_after_ms / 1000.0 / self.ctx.speed
         if delay > 0 and not self.options.dry_run and not self.options.single_step:
@@ -321,6 +417,7 @@ class Player:
                   detail)
         self.cb.step_state(index, "gagal")
         self.failed_steps.append(index)
+        self._record(index, "gagal", last_error)
 
         if step.on_error == "skip":
             log.warning("Step %d dilewati sesuai pengaturan 'Lewati step ini'.", index + 1)

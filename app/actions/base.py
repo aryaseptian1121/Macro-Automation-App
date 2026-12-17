@@ -82,8 +82,6 @@ def action(*type_names: str) -> Callable[[Executor], Executor]:
 
 # Jenis step yang belum dikerjakan, beserta fasenya (untuk pesan error yang jelas).
 PLANNED_PHASE: dict[str, str] = {
-    **{t: "Fase 7" for t in ("set_variable", "if_else", "loop", "repeat_until", "run_macro",
-                             "message_box", "screenshot")},
 }
 
 
@@ -99,4 +97,4 @@ def get_executor(type_name: str) -> Executor:
 
 def load_all_actions() -> None:
     """Impor semua modul aksi supaya terdaftar di EXECUTORS."""
-    from app.actions import excel, image, keyboard, mouse, ocr, wait, window  # noqa: F401
+    from app.actions import excel, image, keyboard, logic, mouse, ocr, wait, window  # noqa: F401

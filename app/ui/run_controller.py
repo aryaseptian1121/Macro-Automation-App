@@ -8,9 +8,12 @@ Status: siap, merekam, jeda_rekam, hitung_mundur, memutar, jeda_putar.
 """
 from __future__ import annotations
 
+import threading
 from pathlib import Path
+from typing import Any
 
-from PySide6.QtCore import QObject, QThread, Signal, Slot
+from PySide6.QtCore import QObject, Qt, QThread, Signal, Slot
+from PySide6.QtWidgets import QMessageBox
 
 from app.core.player import Player, PlayerCallbacks, RunOptions, RunResult
 from app.core.safety import GlobalHotkeys, RunToken
@@ -33,12 +36,28 @@ class _PlayerWorker(QObject):
     countdown = Signal(int)
     stepState = Signal(int, str)
     finished = Signal(object)
+    askRequested = Signal(str, str, str, object)   # judul, pesan, jenis, wadah jawaban
 
     def __init__(self, player: Player) -> None:
         super().__init__()
         self.player = player
         player.cb = PlayerCallbacks(countdown=self.countdown.emit,
-                                    step_state=self.stepState.emit)
+                                    step_state=self.stepState.emit, ask=self.ask)
+
+    def ask(self, title: str, message: str, kind: str) -> str:
+        """Dipanggil dari thread playback: tampilkan pesan di thread UI lalu tunggu.
+
+        Menunggu tetap memeriksa tombol Stop/F12.
+        """
+        holder: dict[str, Any] = {"answer": "ok", "event": threading.Event()}
+        self.askRequested.emit(title, message, kind, holder)
+        while not holder["event"].wait(0.1):
+            try:
+                self.player.token.check()
+            except BaseException:
+                holder["cancelled"] = True
+                raise
+        return str(holder["answer"])
 
     @Slot()
     def run(self) -> None:
@@ -197,6 +216,7 @@ class RunController(QObject):
         self._worker.countdown.connect(self._on_countdown)
         self._worker.stepState.connect(self.stepState)
         self._worker.finished.connect(self._on_play_finished)
+        self._worker.askRequested.connect(self._on_ask)
         self._set_state("hitung_mundur" if options.countdown_s > 0 else "memutar")
         self._thread.start()
         return True
@@ -208,7 +228,40 @@ class RunController(QObject):
             self._set_state("memutar")
 
     @Slot(object)
+    @Slot(str, str, str, object)
+    def _on_ask(self, title: str, message: str, kind: str, holder: dict) -> None:
+        box = QMessageBox()
+        box.setWindowTitle(title or "MacroFlow")
+        box.setText(message)
+        box.setIcon({"peringatan": QMessageBox.Icon.Warning,
+                     "tanya": QMessageBox.Icon.Question}.get(kind, QMessageBox.Icon.Information))
+        if kind == "tanya":
+            box.setStandardButtons(QMessageBox.StandardButton.Yes
+                                   | QMessageBox.StandardButton.No)
+            box.button(QMessageBox.StandardButton.Yes).setText("Ya")
+            box.button(QMessageBox.StandardButton.No).setText("Tidak")
+        box.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+        self._ask_box = box
+        try:
+            box.show()
+            box.raise_()
+            box.activateWindow()
+            clicked = box.exec()
+        finally:
+            self._ask_box = None
+        if kind == "tanya":
+            holder["answer"] = "ya" if clicked == QMessageBox.StandardButton.Yes else "tidak"
+        else:
+            holder["answer"] = "ok"
+        holder["event"].set()
+
+    def _close_ask_box(self) -> None:
+        box = getattr(self, "_ask_box", None)
+        if box is not None:
+            box.reject()
+
     def _on_play_finished(self, result: RunResult) -> None:
+        self._close_ask_box()
         self.last_result = result
         if self._thread is not None:
             self._thread.quit()

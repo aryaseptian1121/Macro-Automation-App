@@ -24,7 +24,7 @@ PHASES: tuple[tuple[str, bool], ...] = (
     ("OCR dan semua step tunggu", True),
     ("Buka aplikasi & kontrol jendela", True),
     ("Excel dan loop per baris", True),
-    ("Logika, penanganan error, laporan hasil", False),
+    ("Logika, penanganan error, laporan hasil", True),
     ("Unit test, build .exe, panduan pengguna", False),
 )
 

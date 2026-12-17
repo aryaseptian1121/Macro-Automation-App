@@ -20,7 +20,7 @@ Masih dalam pengembangan. Fase yang sudah selesai:
 - [x] **Fase 4:** OCR dan semua step tunggu.
 - [x] **Fase 5:** buka aplikasi dan kontrol jendela.
 - [x] **Fase 6:** Excel dan loop per baris.
-- [ ] Fase 7: logika, penanganan error, laporan hasil.
+- [x] **Fase 7:** logika, penanganan error, laporan hasil.
 - [ ] Fase 8: build `.exe` dengan PyInstaller dan panduan pengguna.
 
 ## Fitur saat ini
@@ -42,6 +42,9 @@ Masih dalam pengembangan. Fase yang sudah selesai:
   terbuka), fokuskan, maksimalkan, dan tutup jendela berdasarkan judul atau proses.
 - Excel: buka, baca/tulis sel, cari baris, tambah baris, simpan, dan **Ulangi tiap
   baris** dengan kolom Status/Keterangan (bisa dilanjutkan setelah dihentikan).
+- Logika: isi variabel (termasuk hitungan `={{n}}+1`), Jika/Selain itu, Ulangi N kali,
+  Ulangi sampai, jalankan macro lain, kotak pesan Ya/Tidak, dan screenshot.
+- Laporan hasil setiap run (HTML dan CSV) di `logs/laporan`.
 - Mendukung banyak monitor dan skala layar (DPI Per-Monitor V2).
 - Variabel rahasia (misalnya password) disimpan di Windows Credential Manager, tidak
   pernah di file macro.
@@ -67,6 +70,24 @@ Masih dalam pengembangan. Fase yang sudah selesai:
 Sebelum penulisan pertama, file asli disalin ke folder `backups/` (20 cadangan terakhir
 per file). Nilai ditulis sebagai teks supaya nomor resi panjang atau angka berawalan 0
 tidak berubah. Dry run hanya membaca, tidak menulis apa pun.
+
+## Logika dan laporan
+
+- **Jika / Selain itu**: bandingkan dua nilai (boleh berisi `{{variabel}}`). Jika kedua
+  sisi angka, dibandingkan sebagai angka (format `1.250.000` dan `12,5` didukung);
+  selain itu sebagai teks tanpa membedakan huruf besar/kecil.
+- **Isi variabel**: nilai yang diawali `=` dihitung, misalnya `={{n}} + 1`.
+- **Ulangi N kali** menyimpan nomor putaran di variabel (bawaan `{{putaran}}`).
+  **Ulangi sampai** menjalankan isi blok lalu mengecek kondisi, dengan batas putaran.
+- **Jalankan macro lain** memakai nama macro di daftar kiri. Variabel ikut terbawa ke
+  macro tersebut dan hasilnya kembali ke macro pemanggil (maksimal 5 tingkat).
+- **Tampilkan pesan** jenis Pertanyaan menyimpan `ya`/`tidak` ke variabel. Saat pesan
+  terbuka, F12 tetap bisa menghentikan macro.
+- **Penanganan error per step**: berhenti, lewati, ulangi, atau jalankan blok error.
+  Setiap kegagalan disertai screenshot di folder `logs`.
+- Setiap run penuh menghasilkan laporan HTML dan CSV di `logs/laporan` (status, durasi,
+  dan pesan setiap step, termasuk baris Excel ke berapa). Buka lewat menu
+  **Jalankan → Buka laporan terakhir**.
 
 ## Menjalankan dari kode sumber
 

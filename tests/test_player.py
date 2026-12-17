@@ -237,9 +237,16 @@ def test_disabled_steps_skipped_and_start_index_single_step(tmp_path):
     assert [x for x in backend.calls if x[0] == "type"] == [("type", "hanya ini")]
 
 
-def test_unsupported_step_mentions_phase(tmp_path):
-    result, _, _, _ = run([step("set_variable", name="a", value="1")], tmp_path=tmp_path)
-    assert result.status == "gagal" and "Fase 7" in result.message
+def test_planned_phase_message():
+    from app.actions import base
+    base.PLANNED_PHASE["contoh_nanti"] = "Fase 9"
+    try:
+        with pytest.raises(base.StepError, match="Fase 9"):
+            base.get_executor("contoh_nanti")
+        with pytest.raises(base.StepError, match="tidak dikenal"):
+            base.get_executor("tidak_ada")
+    finally:
+        base.PLANNED_PHASE.pop("contoh_nanti")
 
 
 def test_structure_problem_blocks_run(tmp_path):
