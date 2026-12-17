@@ -20,7 +20,7 @@ from app.ui.theme import ACCENT, OK_GREEN, RECORD_RED, WARN_YELLOW
 PHASES: tuple[tuple[str, bool], ...] = (
     ("Kerangka aplikasi, format JSON, simpan/muat, daftar step", True),
     ("Rekam & playback mouse/keyboard, F12, DPI awareness", True),
-    ("Overlay picker, locator UIA & template gambar", False),
+    ("Overlay picker, locator UIA & template gambar", True),
     ("OCR dan semua step tunggu", False),
     ("Buka aplikasi & kontrol jendela", False),
     ("Excel dan loop per baris", False),

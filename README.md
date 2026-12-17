@@ -16,7 +16,7 @@ Masih dalam pengembangan. Fase yang sudah selesai:
 
 - [x] **Fase 1:** kerangka aplikasi, format JSON, simpan/muat, daftar step.
 - [x] **Fase 2:** rekam dan playback mouse dan keyboard, STOP DARURAT F12, DPI awareness.
-- [ ] Fase 3: overlay picker, locator UIA dan template gambar.
+- [x] **Fase 3:** overlay picker, locator UIA dan template gambar.
 - [ ] Fase 4: OCR dan semua step tunggu.
 - [ ] Fase 5: buka aplikasi dan kontrol jendela.
 - [ ] Fase 6: Excel dan loop per baris.
@@ -30,6 +30,9 @@ Masih dalam pengembangan. Fase yang sudah selesai:
 - Putar ulang dengan kecepatan 0.5x sampai 3x, hitung mundur, jeda/lanjut, jalankan
   satu step, mulai dari step terpilih, dan mode dry run.
 - Hotkey global F9/F10/F12. F12 menghentikan playback dan melepas semua tombol.
+- Target klik dicari lewat elemen UIA dan gambar template, dengan koordinat relatif
+  jendela sebagai cadangan. Tidak pernah mengklik jika target tidak ditemukan.
+- Overlay pilih titik/area di layar dengan kaca pembesar, dan tombol Tes Cari Target.
 - Mendukung banyak monitor dan skala layar (DPI Per-Monitor V2).
 - Variabel rahasia (misalnya password) disimpan di Windows Credential Manager, tidak
   pernah di file macro.
@@ -90,6 +93,41 @@ dan progres fase. Tab **Editor** berisi daftar macro, daftar step, dan editor st
 
 Saat rekam/play jendela MacroFlow mengecil dan pita status muncul di atas layar.
 Centang **Dry run** untuk menjalankan macro tanpa klik/ketik sungguhan.
+
+## Mencari target klik
+
+Saat merekam klik, MacroFlow menyimpan jendela target, info elemen UIA, potongan
+gambar 64×64 di sekitar titik klik, dan skala layar. Saat diputar, target dicari
+menurut **Urutan pencarian target** di editor step (bisa diubah per step):
+
+1. **Elemen UIA**: dicocokkan lewat automation_id (atau name) dan control_type di dalam
+   jendela target. Titik klik mengikuti posisi klik di dalam elemen, juga jika elemen
+   pindah atau berubah ukuran.
+2. **Gambar template**: dicari di jendela target dengan OpenCV (ambang default 0.85).
+   Jika skala layar berbeda dari saat direkam (100/125/150 %), gambar diskalakan otomatis.
+   Gambar yang hampir satu warna ditolak karena bisa cocok di mana saja.
+3. **Teks OCR**: menyusul di Fase 4.
+4. **Koordinat relatif jendela** dan **koordinat layar**: cadangan. Jika berada setelah
+   UIA/gambar, cadangan baru dipakai setelah metode utama diberi waktu 1 detik.
+
+Jika ada beberapa kecocokan, dipilih yang terdekat dengan posisi rekaman. Jika dua
+kecocokan sama dekat, step dianggap gagal. Jendela target dibawa ke depan sebelum
+dicari dan sebelum diklik.
+
+Di editor step (jenis klik, drag, scroll, gerak mouse):
+
+- **🎯 Pilih target di layar**: jendela MacroFlow mengecil, lalu klik titik di layar.
+  Posisi, jendela, elemen UIA, dan gambar target diambil ulang dari titik itu.
+- **✂ Ambil dari layar** (di baris Gambar template): tarik kotak untuk menyimpan gambar
+  template baru ke folder `assets` macro.
+- **🔍 Tes cari target**: mencari target dan menyorot posisinya **tanpa mengklik**, lalu
+  menampilkan metode yang dipakai (dan skor gambar).
+- Parameter area (step OCR/tunggu) punya tombol **Pilih area di layar**, dan posisi
+  akhir drag punya tombol 🎯.
+
+Di overlay: klik untuk memilih titik, tarik untuk memilih area, tombol panah menggeser
+kursor 1 piksel (Shift = 10 piksel), Enter memilih titik di kursor, Esc atau klik kanan
+membatalkan.
 
 ## Menjalankan tes
 

@@ -59,6 +59,7 @@ class ClickContext:
     uia: dict[str, Any] = field(default_factory=dict)
     image: str = ""                 # path relatif, misalnya assets/klik_ab12.png
     image_offset: tuple[int, int] = (0, 0)
+    scale: float = 0.0              # skala layar di titik klik (1.0 = 100 %)
 
 
 @dataclass
@@ -140,9 +141,16 @@ class StepBuilder:
         p["uia_automation_id"] = str(ctx.uia.get("automation_id", ""))
         p["uia_name"] = str(ctx.uia.get("name", ""))
         p["uia_control_type"] = str(ctx.uia.get("control_type", ""))
+        rect = ctx.uia.get("rect")
+        if (isinstance(rect, (tuple, list)) and len(rect) == 4
+                and rect[0] <= x < rect[2] and rect[1] <= y < rect[3]):
+            p["uia_offset"] = {"x": int(x - rect[0]), "y": int(y - rect[1])}
+            p["uia_size"] = {"x": int(rect[2] - rect[0]), "y": int(rect[3] - rect[1])}
         if ctx.image:
             p["image"] = ctx.image
             p["image_offset"] = {"x": int(ctx.image_offset[0]), "y": int(ctx.image_offset[1])}
+            if ctx.scale > 0:
+                p["image_scale"] = round(float(ctx.scale), 3)
 
     # ------------------------------------------------------------ input
     def feed(self, ev: RecEvent) -> None:
@@ -521,6 +529,7 @@ class Recorder:
                 self.saved_images.append(path)
                 ctx.image = f"assets/{name}"
                 ctx.image_offset = offset
+                ctx.scale = self._winapi.scale_at(x, y)
             except Exception as exc:
                 log.warning("Gambar klik tidak tersimpan: %s", exc)
         return ctx

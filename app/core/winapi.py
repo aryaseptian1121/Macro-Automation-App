@@ -30,6 +30,10 @@ SW_RESTORE = 9
 DWMWA_CLOAKED = 14
 MDT_EFFECTIVE_DPI = 0
 MONITORINFOF_PRIMARY = 1
+MONITOR_DEFAULTTONEAREST = 2
+HWND_TOPMOST = -1
+SWP_NOACTIVATE = 0x0010
+SWP_SHOWWINDOW = 0x0040
 SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN = 76, 77
 SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN = 78, 79
 SM_CXDOUBLECLK, SM_CYDOUBLECLK = 36, 37
@@ -69,6 +73,11 @@ user32.EnumDisplayMonitors.argtypes = [wintypes.HDC, ctypes.c_void_p, MONITORENU
                                        wintypes.LPARAM]
 user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFOEXW)]
 user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+user32.MonitorFromPoint.restype = wintypes.HMONITOR
+user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                ctypes.c_int, ctypes.c_int, wintypes.UINT]
 user32.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_void_p]
 dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p,
                                          wintypes.DWORD]
@@ -235,6 +244,31 @@ def cursor_pos() -> tuple[int, int]:
     pt = wintypes.POINT()
     user32.GetCursorPos(ctypes.byref(pt))
     return pt.x, pt.y
+
+
+def set_cursor_pos(x: int, y: int) -> None:
+    user32.SetCursorPos(int(x), int(y))
+
+
+def scale_at(x: int, y: int) -> float:
+    """Skala tampilan (1.0 = 100 %) monitor yang memuat titik layar (x, y)."""
+    if shcore is None:
+        return 1.0
+    hmon = user32.MonitorFromPoint(wintypes.POINT(int(x), int(y)), MONITOR_DEFAULTTONEAREST)
+    dpi_x, dpi_y = wintypes.UINT(0), wintypes.UINT(0)
+    if not hmon or shcore.GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, ctypes.byref(dpi_x),
+                                           ctypes.byref(dpi_y)) != 0:
+        return 1.0
+    return dpi_x.value / 96.0
+
+
+def place_window(hwnd: int, left: int, top: int, width: int, height: int,
+                 topmost: bool = True, activate: bool = False) -> bool:
+    """Pindahkan jendela ke koordinat FISIK layar (tidak bergantung skala Qt)."""
+    flags = SWP_SHOWWINDOW | (0 if activate else SWP_NOACTIVATE)
+    after = wintypes.HWND(HWND_TOPMOST) if topmost else None
+    return bool(user32.SetWindowPos(hwnd, after, int(left), int(top), int(width),
+                                    int(height), flags))
 
 
 def virtual_screen() -> tuple[int, int, int, int]:

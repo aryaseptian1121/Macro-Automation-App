@@ -23,6 +23,14 @@ if sys.platform == "win32":
     except (AttributeError, OSError):
         pass
 
+# numpy dan OpenCV WAJIB dimuat sebelum QApplication dibuat. Jika dimuat
+# pertama kali saat event loop Qt sudah jalan (juga dari thread lain), semua
+# timer Qt yang dibuat sesudahnya tidak pernah jalan di Windows, sehingga
+# tampilan berhenti diperbarui. Library berat lain (OCR di Fase 4) juga
+# harus dimuat di sini.
+import cv2  # noqa: E402, F401
+import numpy  # noqa: E402, F401
+
 from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtGui import QGuiApplication, QIcon  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402

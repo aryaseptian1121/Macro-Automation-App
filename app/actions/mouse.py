@@ -14,6 +14,12 @@ METHOD_LABEL = {"relative": "relatif jendela", "absolute": "koordinat layar",
 def locate_and_focus(ctx: RunContext, step: Step, point_key: str = "pos",
                      rel_key: str = "rel_pos") -> Target:
     """Cari target lalu fokuskan jendelanya. Gagal = StepError, tanpa klik."""
+    if not ctx.dry_run and ctx.locator.needs_visible_window(step.params):
+        # Gambar dan elemen UIA hanya bisa ditemukan jika jendela terlihat:
+        # bawa jendela ke depan dulu (jika sudah ada) sebelum mencari.
+        win = ctx.locator.current_window(step.params, point_key)
+        if win is not None:
+            ctx.backend.focus_window(win.hwnd)
     try:
         target = ctx.locator.locate(step.params, step.timeout_s, point_key, rel_key)
     except TargetNotFound as exc:
@@ -50,7 +56,10 @@ def _where(target: Target) -> str:
     text = f"({target.x}, {target.y})"
     if target.window_title:
         text += f" di '{target.window_title}'"
-    return f"{text} [{METHOD_LABEL.get(target.method, target.method)}]"
+    how = METHOD_LABEL.get(target.method, target.method)
+    if target.detail:
+        how += f", {target.detail}"
+    return f"{text} [{how}]"
 
 
 def _send(fn, *args) -> None:

@@ -109,7 +109,7 @@ Step yang sedang jalan disorot. Jendela mengecil saat rekam dan play. Ada import
 
 - [x] 1. Kerangka aplikasi, format JSON, simpan/muat, daftar step.
 - [x] 2. Rekam dan playback mouse dan keyboard, F12, DPI awareness.
-- [ ] 3. Overlay picker, locator UIA dan template gambar.
+- [x] 3. Overlay picker, locator UIA dan template gambar.
 - [ ] 4. OCR dan semua step tunggu.
 - [ ] 5. Buka aplikasi dan kontrol jendela.
 - [ ] 6. Excel dan loop per baris.

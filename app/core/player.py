@@ -104,7 +104,8 @@ class Player:
         self.info = analyze_structure(self.steps)
         self.ctx = RunContext(
             macro=macro, macro_dir=Path(macro_dir), token=self.token, backend=backend,
-            locator=locator or Locator(self.token, macro.target_window),
+            locator=locator or Locator(self.token, macro.target_window,
+                                       macro_dir=Path(macro_dir)),
             variables=VariableStore(macro.id, macro.variables), log=log,
             dry_run=options.dry_run, speed=min(3.0, max(0.5, float(options.speed))))
         self.executed = 0

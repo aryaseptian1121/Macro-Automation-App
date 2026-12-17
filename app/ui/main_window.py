@@ -435,6 +435,8 @@ class MainWindow(QMainWindow):
         self.step_list.runStepRequested.connect(self.play_step_at)
         self.step_list.undo_stack.cleanChanged.connect(lambda _c: self._update_title())
         self.editor.stepEdited.connect(self.step_list.update_step)
+        self.editor.set_default_window_provider(
+            lambda: self.macro.target_window if self.macro is not None else {})
         self.props.changed.connect(self._on_props_changed)
         self.props.speed.valueChanged.connect(self._sync_speed_combo)
 
@@ -1318,4 +1320,10 @@ class MainWindow(QMainWindow):
         self.controller.shutdown()
         self.overlay.hide_all()
         self.log_panel.detach()
+        # Undo stack memancarkan cleanChanged saat dihancurkan; tanpa ini slot
+        # judul jendela memanggil objek yang sudah terhapus (error saat keluar).
+        try:
+            self.step_list.undo_stack.cleanChanged.disconnect()
+        except (RuntimeError, TypeError):
+            pass
         event.accept()

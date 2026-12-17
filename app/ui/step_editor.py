@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import json
 import shutil
+import threading
+import uuid
 from pathlib import Path
 from typing import Any, Callable
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRegularExpression, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QRegularExpression, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QImage, QPainter, QPen, QPixmap,
                            QRegularExpressionValidator)
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QCheckBox, QColorDialog,
@@ -24,6 +26,11 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QCheckBox, Q
 
 from app.core.schema import (LOCATOR_CHOICES, ON_ERROR_CHOICES, ParamSpec, Step,
                              get_step_type)
+from app.storage.logger import get_logger
+from app.ui.overlay_picker import SETTLE_MS, PickResult, ScreenPicker, TargetMarker
+
+log = get_logger("editor")
+TEST_TIMEOUT_MAX_S = 5.0
 
 COORD_MIN, COORD_MAX = -100_000, 100_000
 INT_MIN, INT_MAX = -2_000_000_000, 2_000_000_000
@@ -258,6 +265,7 @@ class TargetPreview(QFrame):
 
 class StepEditor(QWidget):
     stepEdited = Signal(object, str)  # Step baru, merge_key
+    _testDone = Signal(object, str)   # Target atau None, pesan error
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -265,6 +273,13 @@ class StepEditor(QWidget):
         self._macro_dir: Path | None = None
         self._block_names: list[str] = []
         self._block_combo: QComboBox | None = None
+        self._default_window: Callable[[], dict] = lambda: {}
+        self._busy = False
+        self._pick_purpose: tuple[str, str] | None = None
+        self._marker: TargetMarker | None = None
+        self._picker = ScreenPicker(self)
+        self._picker.finished.connect(self._on_pick_finished)
+        self._testDone.connect(self._on_test_done)
 
         self.title = QLabel("Tidak ada step terpilih")
         self.title.setObjectName("stepTypeTitle")
@@ -280,6 +295,12 @@ class StepEditor(QWidget):
         layout.setContentsMargins(4, 4, 4, 4)
         layout.addWidget(self.title)
         layout.addWidget(self.desc)
+        self.tool_status = QLabel("")
+        self.tool_status.setObjectName("hint")
+        self.tool_status.setWordWrap(True)
+        self.tool_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.tool_status.hide()
+        layout.addWidget(self.tool_status)
         layout.addWidget(self.scroll, 1)
         self._rebuild()
 
@@ -300,8 +321,16 @@ class StepEditor(QWidget):
             self._block_combo.setCurrentText(current)
             self._block_combo.blockSignals(False)
 
+    def set_default_window_provider(self, provider: Callable[[], dict]) -> None:
+        """Sumber jendela target bawaan macro (dipakai Tes Cari Target)."""
+        self._default_window = provider
+
     def set_step(self, step: Step | None) -> None:
+        changed = (step is None) != (self._step is None) or (
+            step is not None and self._step is not None and step.id != self._step.id)
         self._step = step.copy() if step else None
+        if changed:
+            self._show_status("")
         self._rebuild()
 
     def current_step(self) -> Step | None:
@@ -331,6 +360,8 @@ class StepEditor(QWidget):
                     lay.addWidget(preview)
                 else:
                     preview.deleteLater()
+            if st is not None and st.param("locator_order") is not None:
+                lay.addWidget(self._build_target_tools())
             lay.addWidget(self._build_common(step, structural=bool(st and st.structural)))
             if st is None:
                 raw = QPlainTextEdit(json.dumps(step.params, ensure_ascii=False, indent=2))
@@ -469,11 +500,17 @@ class StepEditor(QWidget):
         if kind == "point":
             w = PointEdit(value)
             w.changed.connect(setp)
+            if spec.key == "end_pos":
+                return self._with_pick_button(
+                    w, "🎯", "Pilih posisi akhir drag di layar",
+                    lambda: self._start_pick("point", "end", spec.key))
             return w
         if kind == "rect":
             w = RectEdit(value)
             w.changed.connect(setp)
-            return w
+            return self._with_pick_button(
+                w, "Pilih area di layar…", "Tarik kotak di layar untuk mengisi area ini",
+                lambda: self._start_pick("rect", "area", spec.key), below=True)
         if kind == "locators":
             w = LocatorOrderEdit(value if isinstance(value, list) else spec.default_value())
             w.changed.connect(setp)
@@ -521,9 +558,15 @@ class StepEditor(QWidget):
         row = QHBoxLayout()
         edit = QLineEdit("" if value is None else str(value))
         edit.setPlaceholderText("assets/nama_gambar.png")
-        btn = QPushButton("Pilih gambar…")
+        btn = QPushButton("File…")
+        btn.setToolTip("Pilih file gambar dari komputer")
+        grab = QPushButton("✂ Ambil dari layar")
+        grab.setObjectName("captureImageButton")
+        grab.setToolTip("Tarik kotak di layar; isinya disimpan sebagai gambar template")
+        grab.clicked.connect(lambda: self._start_pick("rect", "image", "image"))
         row.addWidget(edit, 1)
         row.addWidget(btn)
+        row.addWidget(grab)
         preview = QLabel()
         preview.setObjectName("hint")
         preview.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
@@ -605,12 +648,206 @@ class StepEditor(QWidget):
         lay.addWidget(btn)
         return holder
 
+    # ------------------------------------------------------- alat target
+    def _build_target_tools(self) -> QWidget:
+        box = QFrame()
+        box.setObjectName("targetTools")
+        lay = QHBoxLayout(box)
+        lay.setContentsMargins(0, 2, 0, 6)
+        pick = QPushButton("🎯 Pilih target di layar")
+        pick.setObjectName("pickTargetButton")
+        pick.setToolTip("Klik titik di layar. Posisi, jendela, elemen UIA, dan gambar "
+                        "target diambil ulang dari titik itu.")
+        pick.clicked.connect(lambda: self._start_pick("point", "target", "pos"))
+        test = QPushButton("🔍 Tes cari target")
+        test.setObjectName("testTargetButton")
+        test.setToolTip("Cari target dengan urutan pencarian step ini lalu sorot posisinya, "
+                        "TANPA mengklik. Jendela target dibawa ke depan.")
+        test.clicked.connect(self.test_target)
+        lay.addWidget(pick, 1)
+        lay.addWidget(test, 1)
+        return box
+
+    @staticmethod
+    def _with_pick_button(widget: QWidget, text: str, tip: str, slot,
+                          below: bool = False) -> QWidget:
+        holder = QWidget()
+        lay = QVBoxLayout(holder) if below else QHBoxLayout(holder)
+        lay.setContentsMargins(0, 0, 0, 0)
+        btn = QPushButton(text)
+        btn.setToolTip(tip)
+        btn.clicked.connect(slot)
+        lay.addWidget(widget, 1)
+        lay.addWidget(btn)
+        return holder
+
+    def _show_status(self, text: str, error: bool = False) -> None:
+        self.tool_status.setText(text)
+        self.tool_status.setStyleSheet("color: #E06C75;" if error else "")
+        self.tool_status.setVisible(bool(text))
+
+    def _host(self) -> QWidget | None:
+        host = self.window()
+        return host if host is not self and host.isVisible() else None
+
+    def _start_pick(self, mode: str, purpose: str, key: str) -> None:
+        if self._busy or self._step is None:
+            return
+        if purpose == "image" and self._macro_dir is None:
+            QMessageBox.information(self, "Simpan macro dulu",
+                                    "Gambar disimpan di folder macro. Buka atau buat macro dulu.")
+            return
+        self._busy = True
+        self._pick_purpose = (purpose, key)
+        self._picker.start(mode, self._host())
+
+    def _on_pick_finished(self, result: PickResult | None) -> None:
+        purpose, key = self._pick_purpose or ("", "")
+        self._pick_purpose = None
+        try:
+            if result is not None and self._step is not None:
+                self.apply_pick(purpose, key, result)
+            elif result is None:
+                self._show_status("Pemilihan dibatalkan.")
+        except Exception as exc:
+            log.exception("Hasil pilihan layar gagal dipakai")
+            self._show_status(f"✖ Gagal memakai pilihan: {exc}", error=True)
+        finally:
+            self._picker.restore_host()
+            self._busy = False
+
+    def apply_pick(self, purpose: str, key: str, result: PickResult) -> None:
+        """Terapkan hasil overlay picker ke step yang sedang diedit."""
+        from app.core import target_capture as tc
+        assert self._step is not None
+        params = self._step.params
+        if purpose == "target":
+            info = tc.read_point_info(result.x, result.y)
+            updates = tc.point_target_params(result.x, result.y, info, result.shot,
+                                             result.origin, self._macro_dir, params)
+            parts = [f"({result.x}, {result.y})"]
+            if info.has_window:
+                parts.append(f"di '{info.window_title or info.window_class}'")
+            if updates.get("uia_name") or updates.get("uia_automation_id"):
+                parts.append(f"· elemen UIA “{updates.get('uia_name') or updates.get('uia_automation_id')}”"
+                             f" ({updates.get('uia_control_type') or '?'})")
+            if updates.get("image"):
+                parts.append("· gambar 64×64")
+            self._set_params(updates)
+            self._show_status("✔ Target diambil: " + " ".join(parts))
+        elif purpose == "image":
+            assert self._macro_dir is not None
+            rel = tc.save_crop(result.shot, result.origin, result.x, result.y, result.w,
+                               result.h, self._macro_dir)
+            if "image_offset" in params:
+                from app.core import winapi
+                scale = winapi.scale_at(result.x + result.w // 2, result.y + result.h // 2)
+                updates = tc.image_target_params(result.x, result.y, result.w, result.h, rel,
+                                                 scale, params)
+            else:
+                updates = {key: rel}
+            self._set_params(updates)
+            self._show_status(f"✔ Gambar {result.w}×{result.h} disimpan sebagai {rel}.")
+        elif purpose == "area":
+            self._set_params({key: {"x": result.x, "y": result.y, "w": result.w,
+                                    "h": result.h}})
+            self._show_status(f"✔ Area {result.w}×{result.h} di ({result.x}, {result.y}).")
+        elif purpose == "end":
+            updates: dict[str, Any] = {"end_pos": {"x": result.x, "y": result.y}}
+            pos, rel = params.get("pos") or {}, params.get("rel_pos") or {}
+            if "end_rel_pos" in params:
+                wx = int(pos.get("x", 0)) - int(rel.get("x", 0))
+                wy = int(pos.get("y", 0)) - int(rel.get("y", 0))
+                updates["end_rel_pos"] = {"x": result.x - wx, "y": result.y - wy}
+            self._set_params(updates)
+            self._show_status(f"✔ Posisi akhir drag: ({result.x}, {result.y}).")
+
+    # ------------------------------------------------------ tes cari target
+    def test_target(self) -> None:
+        if self._busy or self._step is None:
+            return
+        self._busy = True
+        self._show_status("Mencari target…")
+        params = json.loads(json.dumps(self._step.params))
+        timeout = min(max(self._step.timeout_s, 0.5), TEST_TIMEOUT_MAX_S)
+        host = self._host()
+        self._test_host = (host, host.windowState()) if host is not None else None
+        if host is not None:
+            host.showMinimized()
+        default_window = dict(self._default_window() or {})
+        macro_dir = self._macro_dir
+        QTimer.singleShot(SETTLE_MS if host is not None else 0,
+                          lambda: threading.Thread(
+                              target=self._run_test, name="tes-target", daemon=True,
+                              args=(params, default_window, macro_dir, timeout)).start())
+
+    def _run_test(self, params: dict, default_window: dict, macro_dir: Path | None,
+                  timeout: float) -> None:
+        """Jalan di thread terpisah. Tidak pernah mengklik."""
+        from app.core.locator import Locator, TargetNotFound
+        from app.core.safety import RunToken
+        try:
+            loc = Locator(RunToken(), default_window, macro_dir=macro_dir)
+            if loc.needs_visible_window(params):
+                win = loc.current_window(params)
+                if win is not None:
+                    from app.core.winapi import focus_window
+                    focus_window(win.hwnd)
+            self._testDone.emit(loc.locate(params, timeout), "")
+        except TargetNotFound as exc:
+            self._testDone.emit(None, str(exc))
+        except Exception as exc:
+            log.exception("Tes cari target gagal")
+            self._testDone.emit(None, f"Error tak terduga: {exc}")
+
+    def _on_test_done(self, target: Any, error: str) -> None:
+        from app.core.locator import METHOD_LABEL
+        if target is not None:
+            how = METHOD_LABEL.get(target.method, target.method)
+            if target.detail:
+                how += f", {target.detail}"
+            where = f" di '{target.window_title}'" if target.window_title else ""
+            text = f"✔ Target ditemukan lewat {how}: ({target.x}, {target.y}){where}."
+            log.info("Tes cari target: %s", text[2:])
+            self._show_status(text)
+            self._marker = TargetMarker(ok=True)
+            self._marker.show_at(target.x, target.y)
+            delay = 1900
+        else:
+            log.warning("Tes cari target: %s", error)
+            self._show_status(f"✖ {error}", error=True)
+            delay = 200
+        QTimer.singleShot(delay, self._finish_test)
+
+    def _finish_test(self) -> None:
+        saved = getattr(self, "_test_host", None)
+        self._test_host = None
+        if saved is not None:
+            host, state = saved
+            host.setWindowState((state & ~Qt.WindowState.WindowMinimized)
+                                | Qt.WindowState.WindowActive)
+            host.show()
+            host.raise_()
+            host.activateWindow()
+        self._busy = False
+
     # ------------------------------------------------------------ perubahan
     def _set_param(self, key: str, value: Any) -> None:
         if self._step is None or self._step.params.get(key) == value:
             return
         self._step.params[key] = value
         self.stepEdited.emit(self._step.copy(), f"{self._step.id}:{key}")
+
+    def _set_params(self, updates: dict[str, Any]) -> None:
+        """Ubah beberapa parameter sekaligus (satu langkah undo), lalu segarkan form."""
+        if self._step is None:
+            return
+        changed = {k: v for k, v in updates.items() if self._step.params.get(k) != v}
+        if not changed:
+            return
+        self._step.params.update(changed)
+        self.stepEdited.emit(self._step.copy(), f"{self._step.id}:@pilih:{uuid.uuid4().hex}")
+        self._rebuild()
 
     def _set_field(self, name: str, value: Any) -> None:
         if self._step is None or getattr(self._step, name) == value:

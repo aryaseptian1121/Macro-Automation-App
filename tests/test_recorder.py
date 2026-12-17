@@ -204,3 +204,25 @@ def test_finish_trims_trailing_taskbar_clicks():
     steps = f.b.finish()
     assert len(steps) == 2 and steps[1].params["window_class"] == "Shell_TrayWnd"
     assert len(f.b.finish(trim_taskbar_clicks=True)) == 1
+
+
+def test_click_records_uia_element_offset_and_display_scale():
+    f = Feeder()
+    c = ctx(image="assets/klik_2.png")
+    c.uia["rect"] = (250, 180, 450, 230)
+    c.scale = 1.25
+    f.click(1.0, 300, 200, c=c)
+    (s,) = f.steps
+    assert s.params["uia_offset"] == {"x": 50, "y": 20}
+    assert s.params["uia_size"] == {"x": 200, "y": 50}
+    assert s.params["image_scale"] == 1.25
+
+
+def test_click_outside_uia_rect_keeps_offset_unknown():
+    f = Feeder()
+    c = ctx()
+    c.uia["rect"] = (0, 0, 10, 10)
+    f.click(1.0, 300, 200, c=c)
+    (s,) = f.steps
+    assert s.params["uia_size"] == {"x": 0, "y": 0}
+    assert s.params["image_scale"] == 0.0
