@@ -30,8 +30,10 @@ Semua fase spesifikasi sudah selesai:
   antar aksi. Ketikan beruntun digabung menjadi satu step.
 - Putar ulang dengan kecepatan 0.5x sampai 3x, hitung mundur, jeda/lanjut, jalankan
   satu step, mulai dari step terpilih, dan mode dry run.
-- Hotkey global F8/F9/F10/F12. F12 menghentikan playback dan melepas semua tombol.
+- Hotkey global F7/F8/F9/F10/F12. F12 menghentikan playback dan melepas semua tombol.
 - F8 saat merekam menyisipkan step "tunggu loading" sampai tombol/teks muncul.
+- F7 saat merekam menandai satu putaran Excel → web yang lalu diulang untuk tiap sel
+  (ke bawah/ke samping sampai sel kosong), dengan status Berhasil/Gagal di Excel.
 - Shortcut keyboard berulang (tahan Alt, Tab 3x) direkam dan diputar persis.
 - Target klik dicari lewat elemen UIA dan gambar template, dengan koordinat relatif
   jendela sebagai cadangan. Tidak pernah mengklik jika target tidak ditemukan.
@@ -174,6 +176,7 @@ dan progres fase. Tab **Editor** berisi daftar macro, daftar step, dan editor st
 
 | Tombol | Fungsi (berlaku di jendela mana pun)                         |
 |--------|--------------------------------------------------------------|
+| F7     | Saat merekam: tandai awal/akhir satu putaran Excel (lihat di bawah) |
 | F8     | Saat merekam: sisipkan step "tunggu loading" (lihat di bawah) |
 | F9     | Mulai merekam / berhenti merekam                             |
 | F10    | Jeda / lanjutkan rekam atau playback                         |
@@ -196,6 +199,23 @@ Saat diputar, macro menunggu sampai tombol/teks itu terlihat (paling lama 60 det
 bisa diubah di editor step) lalu baru lanjut. Lama loading saat merekam tidak disimpan
 sebagai jeda tetap, jadi macro tetap cepat saat loading singkat dan tetap aman saat
 loading lama.
+
+### Ulangi tiap sel Excel saat merekam (F7)
+
+Untuk pola "salin sel di Excel → pindah ke web → tempel → kembali" yang diulang sampai
+data habis, cukup rekam satu putaran:
+
+1. Di Excel (file sudah disimpan), klik sel pertama, misalnya `A2`. Tekan **F9**.
+2. Tekan **F7**, kerjakan satu putaran, lalu tekan **F7** lagi.
+3. Pilih arah (⬇ ke bawah / ➡ ke samping), kapan berhenti (sel kosong, baris/kolom
+   tertentu, atau N kali), jeda antar putaran, dan kolom status.
+
+Hasilnya blok **Ulangi tiap sel**. Ctrl+C di Excel diganti step **Salin sel Excel**
+(isi sel dibaca langsung lewat COM, ikut bergeser tiap putaran, dan ditaruh di
+clipboard), sedangkan Alt+Tab diganti **Fokuskan jendela** tujuan. Putaran yang gagal
+ditandai `Gagal: alasan` dan macro lanjut ke sel berikutnya; sel berstatus `Berhasil`
+dilewati saat dijalankan ulang. Step yang sudah direkam juga bisa dibungkus lewat
+tombol **🔁 Jadikan pengulangan** di Editor.
 
 ### Shortcut keyboard berulang (Alt+Tab 2x, 3x, …)
 

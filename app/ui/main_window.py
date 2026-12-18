@@ -33,7 +33,7 @@ from app.ui.overlay_status import StatusOverlay
 from app.ui.run_controller import STATE_LABELS, RunController
 from app.ui.step_editor import StepEditor
 from app.ui.step_list import StepListWidget
-from app.ui.theme import (ACCENT, BG, WARN_YELLOW, app_icon_path,
+from app.ui.theme import (ACCENT, BG, GOLD, WARN_YELLOW, app_icon_path,
                           default_background_path)
 from app.ui.wait_capture import WaitCapture
 
@@ -101,12 +101,15 @@ class MainWindow(QMainWindow):
         self.overlay = StatusOverlay()
         self.controller = RunController(paths.logs, {
             "record": settings.get("hotkey_record"), "pause": settings.get("hotkey_pause"),
-            "stop": settings.get("hotkey_stop"), "wait": settings.get("hotkey_wait")},
+            "stop": settings.get("hotkey_stop"), "wait": settings.get("hotkey_wait"),
+            "loop": settings.get("hotkey_loop") or "f7"},
             parent=self)
         self.wait_capture = WaitCapture(self._recording_macro_dir, parent_widget=None,
                                         parent=self)
         self._minimized_for_run = False
         self._run_folder: str | None = None
+        self._loop_cell = None          # sel awal pengulangan (F7 pertama)
+        self._loop_dialog_open = False
 
         self._build_actions()
         self._build_layout()
@@ -606,6 +609,8 @@ class MainWindow(QMainWindow):
         c.hotkeyPressed.connect(self.dashboard.flash_hotkey)
         c.recordHotkey.connect(self.start_recording)
         c.waitHotkey.connect(self.capture_wait_step)
+        c.loopHotkey.connect(self.mark_loop)
+        self.step_list.wrapLoopRequested.connect(self.wrap_selected_in_loop)
         self.wait_capture.stepReady.connect(self._on_wait_step_ready)
         self.wait_capture.finished.connect(self._on_wait_capture_finished)
 
@@ -1385,8 +1390,10 @@ class MainWindow(QMainWindow):
             return
         self._run_folder = self.current_folder
         self.dashboard.set_record_count(0)
-        log.info("Merekam ke macro '%s'. F9 = berhenti, F10 = jeda, %s = tunggu loading.",
-                 self.macro.name, self._wait_key())
+        self._loop_cell = None
+        log.info("Merekam ke macro '%s'. F9 = berhenti, F10 = jeda, %s = tunggu loading, "
+                 "%s = tanda pengulangan Excel.", self.macro.name, self._wait_key(),
+                 self._loop_key())
         self._minimize_for_run()
 
     # ------------------------------------------------- F8: tunggu loading
@@ -1435,11 +1442,137 @@ class MainWindow(QMainWindow):
 
     def _on_record_count(self, count: int) -> None:
         self.dashboard.set_record_count(count)
-        if self.controller.state == "merekam":
+        if self.controller.state != "merekam" or self._loop_dialog_open:
+            return
+        if self._loop_cell is not None:
+            self.overlay.show_banner(
+                f"🔁 Merekam putaran (mulai {self._loop_cell.address}) · {count} step — "
+                f"selesai 1 putaran? tekan {self._loop_key()}", GOLD)
+        else:
             self.overlay.show_banner(f"● Merekam · {count} step — F9 stop · F10 jeda · "
-                                     f"{self._wait_key()} tunggu loading")
+                                     f"{self._wait_key()} tunggu loading · "
+                                     f"{self._loop_key()} tanda ulang")
+
+    # ------------------------------------------- F7: tanda pengulangan
+    def _loop_key(self) -> str:
+        return str(self.settings.get("hotkey_loop") or "f7").upper()
+
+    def mark_loop(self) -> None:
+        """F7 saat merekam: tandai awal (sel pertama Excel) atau akhir satu putaran."""
+        if self.controller.state != "merekam" or self._loop_dialog_open \
+                or self.wait_capture.active:
+            return
+        if self._loop_cell is None:
+            self._begin_loop_mark()
+        else:
+            self._end_loop_mark()
+
+    def _begin_loop_mark(self) -> None:
+        from app.core.excel import active_cell
+        from app.core.loop_record import default_status_at
+        cell = active_cell()
+        if cell is None:
+            msg = (f"{self._loop_key()}: Excel belum terbuka atau sel aktif tidak terbaca. Buka "
+                   f"Excel, klik sel pertama, lalu tekan {self._loop_key()} lagi.")
+            log.warning(msg)
+            self.overlay.show_banner("⚠ " + msg, WARN_YELLOW)
+            return
+        if not cell.path:
+            msg = (f"{self._loop_key()}: file Excel '{cell.book}' belum pernah disimpan. Simpan "
+                   f"dulu (Ctrl+S di Excel), lalu tekan {self._loop_key()} lagi.")
+            log.warning(msg)
+            self.overlay.show_banner("⚠ " + msg, WARN_YELLOW)
+            return
+        step = new_step("excel_for_each_cell")
+        step.params.update({"path": cell.path, "sheet": cell.sheet,
+                            "start_cell": cell.address, "variable": "sel",
+                            "status_at": default_status_at("bawah", cell.last_row,
+                                                           cell.last_col)})
+        self._loop_cell = cell
+        self.controller.begin_recorded_loop(step)
+        log.info("%s: pengulangan mulai di sel %s (%s › %s). Kerjakan satu putaran, lalu "
+                 "tekan %s lagi.", self._loop_key(), cell.address, cell.book, cell.sheet,
+                 self._loop_key())
+        self.overlay.show_banner(f"🔁 Putaran mulai di {cell.address} — kerjakan 1 putaran, "
+                                 f"lalu tekan {self._loop_key()}", GOLD)
+
+    def _end_loop_mark(self) -> None:
+        from app.core import winapi
+        from app.core.loop_record import WinRef
+        from app.ui.loop_dialog import LoopOptionsDialog
+
+        cell = self._loop_cell
+        try:
+            prev = winapi.foreground_window()
+            info = None if winapi.is_own_window(prev) else winapi.window_info(prev)
+        except Exception:
+            prev, info = 0, None
+        end_window = WinRef(info.title, info.process) if info is not None else WinRef()
+        self.controller.toggle_pause()
+        self._loop_dialog_open = True
+        self.overlay.show_banner("🔁 Atur pengulangan…", GOLD)
+        try:
+            dialog = LoopOptionsDialog(cell, parent=None)
+            dialog.raise_()
+            dialog.activateWindow()
+            accepted = dialog.exec() == LoopOptionsDialog.DialogCode.Accepted
+            options = dialog.options() if accepted else None
+        finally:
+            self._loop_dialog_open = False
+        self._loop_cell = None
+        self.controller.end_recorded_loop(options, end_window)
+        if options is None:
+            self.statusBar().showMessage("Tanda pengulangan dibatalkan; langkah disimpan "
+                                         "sebagai step biasa.", 6000)
+        else:
+            self.statusBar().showMessage("Pengulangan disimpan. Lanjut merekam, atau F9 "
+                                         "untuk berhenti.", 6000)
+        if prev:
+            try:
+                winapi.focus_window(prev)
+            except Exception as exc:
+                log.debug("Fokus jendela setelah %s gagal: %s", self._loop_key(), exc)
+        if self.controller.state == "jeda_rekam":
+            self.controller.toggle_pause()
+
+    def wrap_selected_in_loop(self) -> None:
+        """Editor: bungkus step terpilih menjadi 'Ulangi tiap sel'."""
+        from app.core.excel import active_cell
+        from app.core.loop_record import copy_step_for, CellRef, is_copy
+        from app.ui.loop_dialog import LoopOptionsDialog
+
+        problem = self.step_list.wrap_check()
+        if problem:
+            QMessageBox.information(self, "Jadikan pengulangan", problem)
+            return
+        dialog = LoopOptionsDialog(active_cell(), ask_source=True, parent=self)
+        if dialog.exec() != LoopOptionsDialog.DialogCode.Accepted:
+            return
+        opt = dialog.options()
+        opener = new_step("excel_for_each_cell")
+        opener.params.update({k: opt[k] for k in ("path", "sheet", "start_cell", "direction",
+                                                   "stop_mode", "stop_at", "delay_ms",
+                                                   "status_at")})
+        # Ctrl+C pertama di pilihan → salin sel pertama (ikut bergeser tiap putaran).
+        replacements = {}
+        for row in self.step_list.selected_rows():
+            step = self.step_list.model.steps[row]
+            if is_copy(step):
+                cell = CellRef("", opener.params["sheet"], opener.params["start_cell"])
+                new = copy_step_for(cell, opener.params["sheet"], "sel", step.delay_after_ms)
+                replacements[step.id] = new
+                break
+        self.step_list.wrap_selected(opener, replacements)
+        self.statusBar().showMessage("Step terpilih dijadikan pengulangan tiap sel.", 6000)
 
     def _on_record_finished(self, steps: list) -> None:
+        if self._loop_cell is not None:
+            self._loop_cell = None
+            QMessageBox.information(
+                self, "Pengulangan belum ditutup",
+                f"Rekaman berhenti sebelum {self._loop_key()} kedua, jadi tanda pengulangan "
+                "dibatalkan. Langkahnya tetap tersimpan sebagai step biasa; kamu bisa memilih "
+                "step-step itu lalu klik '🔁 Jadikan pengulangan'.")
         self._restore_after_run()
         self.dashboard.set_record_count(None)
         if self._run_folder != self.current_folder:

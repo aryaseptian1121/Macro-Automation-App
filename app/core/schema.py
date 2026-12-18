@@ -7,6 +7,7 @@ Struktur blok
 -------------
 Daftar step disimpan datar (flat). Step pembuka blok (``if_else``,
 ``if_text_exists``, ``loop``, ``repeat_until``, ``excel_for_each_row``,
+``excel_for_each_cell``,
 ``block``) ditutup oleh step ``end``. Step ``else`` boleh muncul satu kali di
 dalam blok ``if_else`` atau ``if_text_exists``. Step ``block`` adalah blok
 bernama yang dilewati saat jalan normal, dan hanya dijalankan oleh
@@ -83,6 +84,17 @@ EXCEL_MODE_CHOICES: tuple[tuple[str, str], ...] = (
     ("auto", "Otomatis (COM jika file sedang terbuka)"),
     ("openpyxl", "File tertutup (openpyxl)"),
     ("com", "Excel yang sedang terbuka (COM)"),
+)
+
+CELL_DIRECTION_CHOICES: tuple[tuple[str, str], ...] = (
+    ("bawah", "Ke bawah (A2, A3, A4…)"),
+    ("samping", "Ke samping (A2, B2, C2…)"),
+)
+
+CELL_STOP_CHOICES: tuple[tuple[str, str], ...] = (
+    ("kosong", "Sampai ketemu sel kosong"),
+    ("sampai", "Sampai baris/kolom tertentu"),
+    ("jumlah", "Sejumlah putaran"),
 )
 
 MESSAGE_KIND_CHOICES: tuple[tuple[str, str], ...] = (
@@ -402,6 +414,38 @@ STEP_TYPE_LIST: tuple[StepType, ...] = (
                  P("note_column", "Kolom keterangan", "str", "Keterangan"),
                  P("skip_success", "Lewati baris berstatus Berhasil", "bool", True),
              ), opens_block=True, default_timeout_s=0.0),
+    StepType("excel_for_each_cell", "Excel", "Ulangi tiap sel",
+             "Jalankan isi blok untuk tiap sel, bergeser ke bawah atau ke samping "
+             "sampai sel kosong.", (
+                 P("path", "File Excel", "file", "",
+                   help="Kosong = workbook dari step 'Buka Excel' sebelumnya."),
+                 P("sheet", "Sheet", "str", ""),
+                 P("start_cell", "Sel pertama", "str", "A2"),
+                 P("direction", "Arah", "choice", "bawah", CELL_DIRECTION_CHOICES),
+                 P("stop_mode", "Berhenti", "choice", "kosong", CELL_STOP_CHOICES),
+                 P("stop_at", "Batas", "str", "",
+                   help="Untuk 'sampai': nomor baris (ke bawah) atau huruf kolom "
+                        "(ke samping). Untuk 'jumlah': banyak putaran."),
+                 P("delay_ms", "Jeda antar putaran (ms)", "int", 0, minimum=0,
+                   maximum=600_000),
+                 P("variable", "Variabel isi sel", "str", "sel"),
+                 P("status_at", "Tulis status di", "str", "",
+                   help="Huruf kolom (ke bawah) atau nomor baris (ke samping) untuk "
+                        "Berhasil/Gagal. Kosong = tidak ditulis."),
+                 P("skip_success", "Lewati sel berstatus Berhasil", "bool", True),
+                 P("max_rounds", "Batas putaran (pengaman)", "int", 10_000, minimum=1,
+                   maximum=1_000_000),
+             ), opens_block=True, default_timeout_s=0.0),
+    StepType("excel_copy_cell", "Excel", "Salin sel Excel",
+             "Baca isi sel ke variabel dan clipboard (pengganti Ctrl+C di Excel).", (
+                 P("sheet", "Sheet", "str", "", help="Kosong = sheet yang sedang dipakai."),
+                 P("cell", "Sel", "str", "A2"),
+                 P("follow_loop", "Ikut bergeser tiap putaran", "bool", True,
+                   help="Di dalam 'Ulangi tiap sel': sel ikut pindah sesuai putaran."),
+                 P("variable", "Nama variabel", "str", "sel"),
+                 P("to_clipboard", "Salin ke clipboard", "bool", True,
+                   help="Supaya Ctrl+V di aplikasi lain menempelkan isi sel ini."),
+             )),
     StepType("excel_find_row", "Excel", "Cari baris", "Cari nomor baris berdasarkan isi kolom.", (
         P("sheet", "Sheet", "str", ""),
         P("header_row", "Baris header", "int", 1, minimum=1, maximum=1_048_576),
@@ -815,6 +859,22 @@ def _cond_summary(p: dict[str, Any]) -> str:
     return f"{_short(p.get('left', ''), 25)} {op} {_short(p.get('right', ''), 25)}"
 
 
+def _cell_loop_summary(p: dict[str, Any]) -> str:
+    arrow = "⬇ ke bawah" if p.get("direction", "bawah") == "bawah" else "➡ ke samping"
+    mode = p.get("stop_mode", "kosong")
+    stop_at = str(p.get("stop_at", "")).strip()
+    if mode == "sampai" and stop_at:
+        until = f"sampai {'baris' if p.get('direction', 'bawah') == 'bawah' else 'kolom'} {stop_at}"
+    elif mode == "jumlah" and stop_at:
+        until = f"{stop_at} kali"
+    else:
+        until = "sampai kosong"
+    text = f"{p.get('start_cell', '')} {arrow} {until}"
+    if str(p.get("status_at", "")).strip():
+        text += f", status di {p.get('status_at')}"
+    return text
+
+
 _SUMMARIES: dict[str, Callable[[dict[str, Any]], str]] = {
     "click": lambda p: ({"right": "kanan ", "middle": "tengah "}.get(p.get("button"), "")
                         + _target_summary(p)),
@@ -848,6 +908,10 @@ _SUMMARIES: dict[str, Callable[[dict[str, Any]], str]] = {
     "excel_read_cell": lambda p: f"{p.get('cell')} → {{{{{p.get('variable', '')}}}}}",
     "excel_write_cell": lambda p: f"{p.get('cell')} = “{_short(p.get('value', ''), 25)}”",
     "excel_for_each_row": lambda p: f"sheet “{p.get('sheet') or '(pertama)'}”, header baris {p.get('header_row')}",
+    "excel_for_each_cell": lambda p: _cell_loop_summary(p),
+    "excel_copy_cell": lambda p: (f"{p.get('cell')}" + (" (ikut putaran)" if p.get("follow_loop") else "")
+                                  + f" → {{{{{p.get('variable', '')}}}}}"
+                                  + (" + clipboard" if p.get("to_clipboard") else "")),
     "excel_find_row": lambda p: f"{p.get('column')} = “{_short(p.get('value', ''), 25)}”",
     "excel_append_row": lambda p: _short(p.get("values", "")),
     "excel_save": lambda p: _short(p.get("save_as", "")) or "(file yang sama)",

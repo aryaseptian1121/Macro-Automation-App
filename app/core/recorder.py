@@ -394,6 +394,12 @@ class Recorder:
         self._uia = None
         self._uia_failed = False
         self._pw_cache: tuple[float, int, bool] = (0.0, 0, False)
+        # Tanda pengulangan (F7): step pembuka blok + info jendela/sel tiap step.
+        self._loop_step: Step | None = None
+        self._loop_windows: dict[str, Any] = {}
+        self._loop_cells: dict[str, Any] = {}
+        self._loop_seen: set[str] = set()
+        self.loop_result: dict[str, int] | None = None
         self.running = False
 
     # --------------------------------------------------------------- kontrol
@@ -422,6 +428,18 @@ class Recorder:
         """Thread-safe: step disisipkan sesuai urutan event yang sudah masuk."""
         self._queue.put(("insert", step, time.monotonic()))
 
+    def begin_loop(self, step: Step) -> None:
+        """F7 pertama: step pembuka ``excel_for_each_cell`` disisipkan di sini."""
+        self._queue.put(("loop_begin", step, time.monotonic()))
+
+    def end_loop(self, options: dict[str, Any] | None, end_window: Any = None) -> None:
+        """F7 kedua: rapikan putaran lalu tutup blok. ``options`` None = batal."""
+        self._queue.put(("loop_end", options, time.monotonic(), end_window))
+
+    @property
+    def loop_active(self) -> bool:
+        return self._loop_step is not None
+
     def resume(self) -> None:
         if self._paused.is_set():
             self._paused.clear()
@@ -441,6 +459,10 @@ class Recorder:
             self._worker.join(timeout=10)
             self._worker = None
         self.running = False
+        if self._loop_step is not None:
+            log.warning("Rekaman berhenti sebelum F7 kedua; tanda pengulangan dibatalkan, "
+                        "langkah tetap disimpan sebagai step biasa.")
+            self._cancel_loop()
         steps = self.builder.finish(trim_taskbar_clicks)
         used = {str(s.params.get("image", "")) for s in steps}
         for path in self.saved_images:
@@ -575,6 +597,94 @@ class Recorder:
         self._pw_cache = (now, hwnd, value)
         return value
 
+    # ------------------------------------------------ pengulangan (F7)
+    def _loop_begin(self, step: Step, t: float) -> None:
+        if self._loop_step is not None:
+            return
+        self.builder.insert(step, t)
+        self._loop_step = step
+        self._loop_windows.clear()
+        self._loop_cells.clear()
+        self._loop_seen = {s.id for s in self.builder.steps}
+
+    def _loop_index(self) -> int:
+        for i, s in enumerate(self.builder.steps):
+            if s is self._loop_step:
+                return i
+        return -1
+
+    def _cancel_loop(self) -> None:
+        idx = self._loop_index()
+        if idx >= 0:
+            del self.builder.steps[idx]
+        self._loop_step = None
+
+    def _loop_end(self, options: dict[str, Any] | None, t: float, end_window: Any) -> None:
+        from app.core.loop_record import WinRef, apply_loop_options, tidy_block
+        from app.core.schema import new_step
+
+        loop = self._loop_step
+        if loop is None:
+            return
+        if options is None:
+            self._cancel_loop()
+            log.info("Tanda pengulangan dibatalkan.")
+            return
+        idx = self._loop_index()
+        if idx < 0:
+            self._loop_step = None
+            return
+        block = self.builder.steps[idx + 1:]
+        apply_loop_options(loop, options)
+        loop.delay_after_ms = 0   # waktu antara F7 dan aksi pertama bukan jeda sungguhan
+        new_block, stats = tidy_block(
+            block, self._loop_windows, self._loop_cells,
+            end_window if isinstance(end_window, WinRef) else WinRef(),
+            loop_book=str(options.get("book", "")), loop_sheet=str(loop.params.get("sheet", "")),
+            loop_path=str(loop.params.get("path", "")),
+            variable=str(loop.params.get("variable", "sel")) or "sel")
+        self.builder.steps[idx + 1:] = new_block
+        end = new_step("end")
+        self.builder.insert(end, t)
+        self._loop_step = None
+        stats["steps"] = len(new_block)
+        self.loop_result = stats
+        log.info("Pengulangan ditandai: %d step di dalam blok (%d Ctrl+C → baca sel, "
+                 "%d Alt+Tab → pindah jendela).", len(new_block), stats["copy"],
+                 stats["switch"])
+
+    def _foreground_ref(self) -> Any:
+        from app.core.loop_record import WinRef
+        try:
+            hwnd = self._winapi.foreground_window()
+            if not hwnd or self._winapi.is_own_window(hwnd):
+                return WinRef()
+            info = self._winapi.window_info(hwnd)
+        except Exception:
+            return WinRef()
+        if info is None:
+            return WinRef()
+        return WinRef(info.title, info.process)
+
+    def _note_loop_steps(self) -> None:
+        """Catat jendela aktif (dan sel Excel untuk Ctrl+C) untuk step baru di putaran."""
+        from app.core.loop_record import CellRef, is_copy
+        for step in self.builder.steps:
+            if step.id in self._loop_seen:
+                continue
+            self._loop_seen.add(step.id)
+            win = self._foreground_ref()
+            self._loop_windows[step.id] = win
+            if is_copy(step) and win.process.casefold() == "excel.exe":
+                from app.core.excel import active_cell
+                cell = active_cell()
+                if cell is not None:
+                    self._loop_cells[step.id] = CellRef(cell.book, cell.sheet, cell.address,
+                                                        cell.path)
+                else:
+                    log.warning("Sel aktif Excel tidak terbaca saat Ctrl+C; step Ctrl+C "
+                                "dibiarkan apa adanya.")
+
     def _process_loop(self) -> None:
         count = 0
         while True:
@@ -582,8 +692,13 @@ class Recorder:
             if item is None:
                 break
             try:
-                if isinstance(item, tuple) and item[0] == "insert":
-                    self.builder.insert(item[1], item[2])
+                if isinstance(item, tuple) and item[0] in ("insert", "loop_begin", "loop_end"):
+                    if item[0] == "insert":
+                        self.builder.insert(item[1], item[2])
+                    elif item[0] == "loop_begin":
+                        self._loop_begin(item[1], item[2])
+                    else:
+                        self._loop_end(item[1], item[2], item[3])
                     if self.on_count is not None:
                         count = len(self.builder.steps)
                         self.on_count(count)
@@ -600,6 +715,8 @@ class Recorder:
                 else:
                     ev = item
                 self.builder.feed(ev)
+                if self._loop_step is not None:
+                    self._note_loop_steps()
             except Exception:
                 log.exception("Event rekaman gagal diproses")
                 continue

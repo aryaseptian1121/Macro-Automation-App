@@ -35,6 +35,7 @@ pemrograman.
 | **F10** | Jeda / lanjutkan rekaman atau playback |
 | **F12** | **STOP DARURAT**: hentikan macro dan lepas semua tombol |
 | **F8** | Saat merekam: tambahkan "tunggu loading" (lihat bagian 4) |
+| **F7** | Saat merekam: tandai awal/akhir satu putaran Excel (lihat bagian 5) |
 
 Selama rekam atau putar, jendela MacroFlow mengecil dan pita status muncul di atas
 layar.
@@ -76,7 +77,50 @@ lalu baru melanjutkan. Jika muncul cepat, macro juga lanjut cepat. Jika tidak mu
 dalam 60 detik, macro berhenti dengan pesan yang jelas. Batas waktunya bisa diubah di
 editor step.
 
-## 5. Shortcut keyboard (Alt+Tab, Ctrl+C, …)
+## 5. Ulangi tiap sel Excel (F7)
+
+Untuk pekerjaan berulang seperti: salin teks 1 di Excel → pindah ke web → tempel →
+kembali ke Excel → salin teks 2 → … sampai data habis. Cukup rekam **satu putaran**,
+MacroFlow yang mengulang sisanya.
+
+1. Simpan file Excel-nya dulu (harus punya nama file).
+2. Di Excel, klik **sel pertama** yang mau diproses, misalnya `A2`.
+3. Tekan **F9** untuk mulai merekam.
+4. Tekan **F7**. Pita status menampilkan "🔁 Putaran mulai di A2".
+5. Kerjakan satu putaran seperti biasa: Ctrl+C di Excel → Alt+Tab ke web → klik
+   kolom isian → Ctrl+V → Enter → Alt+Tab kembali ke Excel. F8 (tunggu loading)
+   tetap bisa dipakai.
+6. Tekan **F7** lagi. Pilih:
+   - **Arah**: ⬇ ke bawah (A2, A3, A4…) atau ➡ ke samping (A2, B2, C2…).
+   - **Berhenti**: sampai ketemu sel kosong, sampai baris/kolom tertentu, atau
+     sejumlah putaran.
+   - **Jeda antar putaran**.
+   - **Status**: kolom (atau baris, jika ke samping) tempat menulis
+     **Berhasil**/**Gagal**. Bawaannya kolom kosong pertama di kanan data.
+7. Tekan **F9** untuk berhenti merekam, lalu **Simpan**.
+
+Hasilnya satu blok **Ulangi tiap sel** di Editor. Supaya tidak meleset, MacroFlow
+otomatis merapikan isinya:
+
+| Yang direkam | Yang dijalankan |
+|---|---|
+| Ctrl+C di Excel | **Salin sel Excel**: isi sel dibaca langsung dan ditaruh di clipboard; selnya ikut bergeser tiap putaran |
+| Alt+Tab | **Fokuskan jendela** tujuan (misalnya "Google Chrome" atau nama file Excel) |
+| Ctrl+V dan langkah lain | Tetap seperti direkam |
+
+Jika dalam satu putaran Anda menyalin beberapa sel (misalnya A2 lalu B2), semuanya
+ikut bergeser: putaran berikutnya A3 dan B3. Isi sel juga tersedia sebagai variabel
+`{{sel}}`, `{{sel2}}`, …, serta `{{baris}}`, `{{kolom}}`, dan `{{putaran}}`.
+
+Jika satu putaran gagal (misalnya web error), sel itu ditandai **Gagal: alasan**, lalu
+macro lanjut ke sel berikutnya. Saat dijalankan ulang, sel berstatus **Berhasil**
+dilewati, jadi aman untuk melanjutkan pekerjaan yang terputus. F12 tetap bisa
+menghentikan kapan saja (sel yang sedang berjalan ditandai **Dihentikan**).
+
+Sudah terlanjur merekam tanpa F7? Pilih step-step satu putaran di Editor, lalu klik
+**🔁 Jadikan pengulangan**, isi file Excel dan sel pertama.
+
+## 6. Shortcut keyboard (Alt+Tab, Ctrl+C, …)
 
 Shortcut direkam sebagai step **Kombinasi tombol**. Contoh:
 
@@ -89,9 +133,10 @@ ditekan berulang, persis seperti saat direkam. Jumlah tekan bisa diubah di kolom
 **Jumlah tekan tombol terakhir**.
 
 Catatan: Alt+Tab bergantung pada urutan jendela saat itu. Agar lebih pasti, gunakan
-step **Fokuskan jendela** (berdasarkan judul jendela).
+step **Fokuskan jendela** (berdasarkan judul jendela). Di dalam pengulangan F7, Alt+Tab
+otomatis diganti menjadi **Fokuskan jendela**.
 
-## 6. Mengubah step
+## 7. Mengubah step
 
 Klik step di daftar, lalu ubah di panel kanan.
 
@@ -102,7 +147,7 @@ Klik step di daftar, lalu ubah di panel kanan.
 - **Jika gagal** dan **Coba ulang**: berhenti, lewati step, ulangi, atau jalankan blok error.
 - Tambah step lewat menu **Edit → Tambah step**, misalnya tunggu, Excel, atau logika.
 
-## 7. Mencari tombol walau posisinya berubah
+## 8. Mencari tombol walau posisinya berubah
 
 Setiap klik yang direkam menyimpan beberapa cara untuk menemukan tombolnya kembali:
 
@@ -115,7 +160,7 @@ Jika tombol tidak ditemukan dengan cara mana pun, MacroFlow **tidak** mengklik
 sembarang tempat. Macro berhenti, screenshot disimpan di folder `logs`, dan pesannya
 menjelaskan apa yang tidak ditemukan.
 
-## 8. Excel dan loop per baris
+## 9. Excel dan loop per baris
 
 Contoh: memasukkan 50 nomor resi dari Excel ke aplikasi.
 
@@ -138,7 +183,7 @@ dibuat otomatis jika belum ada, dan file disimpan setiap baris.
   (mode COM). Jika tidak, file ditulis langsung. Untuk file berisi grafik, gambar,
   atau pivot, buka file di Excel dulu supaya isinya aman.
 
-## 9. Logika
+## 10. Logika
 
 - **Isi variabel**: `nama = Ani`. Nilai berawalan `=` dihitung, misalnya `={{n}} + 1`.
 - **Jika / Selain itu**: bandingkan dua nilai, misalnya `{{status}}` sama dengan
@@ -150,7 +195,7 @@ dibuat otomatis jika belum ada, dan file disimpan setiap baris.
 - **Tunggu**: gambar/teks muncul atau hilang, jendela, warna piksel, layar diam, file
   muncul (misalnya hasil download).
 
-## 10. Melihat hasil
+## 11. Melihat hasil
 
 - **Log & Debugger** (panel bawah) menampilkan semua yang terjadi secara langsung.
 - Setiap run menghasilkan **laporan** HTML dan CSV. Buka lewat menu
@@ -158,7 +203,7 @@ dibuat otomatis jika belum ada, dan file disimpan setiap baris.
   step, termasuk baris Excel ke berapa.
 - Screenshot saat gagal ada di folder `logs`.
 
-## 11. Masalah yang sering terjadi
+## 12. Masalah yang sering terjadi
 
 | Masalah | Penyebab dan solusi |
 |---------|---------------------|
@@ -170,7 +215,7 @@ dibuat otomatis jika belum ada, dan file disimpan setiap baris.
 | Hotkey F9/F12 tidak bereaksi | Lihat kotak **Hotkey global** di Beranda. Aplikasi lain mungkin memakai tombol yang sama. |
 | Ingin memeriksa instalasi | Jalankan `MacroFlow.exe --self-test`, lalu buka `logs\selftest.txt`. |
 
-## 12. Keamanan
+## 13. Keamanan
 
 - Variabel rahasia (password) disimpan di Windows Credential Manager, tidak pernah di
   file macro atau log.

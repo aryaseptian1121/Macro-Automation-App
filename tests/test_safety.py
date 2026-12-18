@@ -55,7 +55,7 @@ def test_global_hotkeys_dispatch_ignores_repeat_and_injected():
     hk._on_press(Key.f10)
     hk._on_press(Key.f5)
     assert calls == ["stop", "stop", "pause"]
-    assert hk.hotkey_names == {"f8", "f9", "f10", "f12"}
+    assert hk.hotkey_names == {"f7", "f8", "f9", "f10", "f12"}
     hk._on_press(Key.f8)
     assert calls[-1] == "pause"  # tanpa callback F8 tidak terjadi apa-apa
 

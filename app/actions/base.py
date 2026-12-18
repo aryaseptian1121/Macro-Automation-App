@@ -42,7 +42,7 @@ class RunContext:
 Executor = Callable[[RunContext, Step], Any]
 EXECUTORS: dict[str, Executor] = {}
 CONDITIONS = frozenset({"if_text_exists", "if_else"})
-LOOPS = frozenset({"loop", "repeat_until", "excel_for_each_row"})
+LOOPS = frozenset({"loop", "repeat_until", "excel_for_each_row", "excel_for_each_cell"})
 
 
 class LoopDriver:

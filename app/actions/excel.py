@@ -1,4 +1,4 @@
-"""Fase 6: step Excel dan loop per baris.
+"""Fase 6: step Excel, loop per baris, dan loop per sel.
 
 Workbook yang dibuka ``excel_open`` disimpan di sesi run (``ctx.extra``) dan
 dipakai step Excel berikutnya. Di akhir run, workbook yang berubah disimpan
@@ -15,7 +15,8 @@ from typing import Any, Iterator
 
 from app.actions.base import LoopDriver, RunContext, StepError, action
 from app.core.compare import compare
-from app.core.excel import COL_RE, Book, ExcelError, col_index, open_book, parse_cell
+from app.core.excel import (COL_RE, Book, ExcelError, col_index, col_letter, is_blank,
+                            open_book, parse_cell)
 from app.core.ocr import normalize
 from app.core.schema import Step
 
@@ -379,4 +380,228 @@ def run_excel_for_each_row(ctx: RunContext, step: Step) -> RowLoop:
     return RowLoop(ctx, step)
 
 
-__all__ = ["RowLoop", "ExcelSession", "session", "resolve_col", "alias", "parse_assignments"]
+# --------------------------------------------------------- loop per sel
+SHIFT_KEY = "excel_cell_shift"     # geseran (baris, kolom) putaran sekarang
+
+
+def _set_clipboard(text: str) -> None:
+    import pyperclip
+    pyperclip.copy(text)
+
+
+def _line_number(text: str, what: str) -> int:
+    """Nomor baris ('12') atau kolom ('C' / '3') dari teks pengguna."""
+    text = str(text).strip()
+    if text.isdigit() and int(text) > 0:
+        return int(text)
+    if COL_RE.match(text):
+        return col_index(text)
+    raise StepError(f"{what} “{text}” tidak valid. Isi nomor baris atau huruf kolom.")
+
+
+class CellLoop(LoopDriver):
+    """Ulangi isi blok untuk tiap sel, mulai ``start_cell`` ke bawah/ke samping."""
+
+    continue_on_error = True
+
+    def __init__(self, ctx: RunContext, step: Step) -> None:
+        p = step.params
+        self.ctx = ctx
+        raw = str(p.get("path", "")).strip()
+        if raw:
+            self.book = _guard(session(ctx).open, resolve_file(ctx, raw), "auto")
+        else:
+            self.book = current_book(ctx)
+        self.sheet = _guard(self.book.sheet, sheet_param(ctx, step))
+        self.book.active_sheet = self.sheet
+        start = ctx.render(str(p.get("start_cell", ""))).strip()
+        if not start:
+            raise StepError("Isi sel pertama, misalnya A2.")
+        self.row0, self.col0 = _guard(parse_cell, start)
+        self.down = str(p.get("direction", "bawah")) != "samping"
+        self.mode = str(p.get("stop_mode", "kosong"))
+        stop_at = ctx.render(str(p.get("stop_at", ""))).strip()
+        self.last_pos = 0
+        self.count_limit = 0
+        if self.mode == "sampai":
+            if not stop_at:
+                raise StepError("Isi batas: nomor baris terakhir (ke bawah) atau huruf "
+                                "kolom terakhir (ke samping).")
+            self.last_pos = _line_number(stop_at, "Batas")
+            first = self.row0 if self.down else self.col0
+            if self.last_pos < first:
+                raise StepError(f"Batas “{stop_at}” ada sebelum sel pertama {start.upper()}.")
+        elif self.mode == "jumlah":
+            if not stop_at.isdigit() or int(stop_at) < 1:
+                raise StepError("Isi jumlah putaran (angka 1 atau lebih) di kolom Batas.")
+            self.count_limit = int(stop_at)
+        self.max_rounds = max(1, int(p.get("max_rounds", 10_000) or 10_000))
+        self.delay_s = max(0, int(p.get("delay_ms", 0) or 0)) / 1000.0
+        self.variable = str(p.get("variable", "")).strip() or "sel"
+        self.skip_success = bool(p.get("skip_success", True))
+        status = ctx.render(str(p.get("status_at", ""))).strip()
+        self.status_line = 0
+        if status:
+            self.status_line = _line_number(status, "Tempat status")
+            if self.status_line == (self.col0 if self.down else self.row0):
+                raise StepError("Status tidak boleh ditulis di kolom/baris data itu sendiri. "
+                                "Pilih kolom/baris lain untuk status.")
+        self.cur: tuple[int, int] | None = None
+        self._header_done = False
+        self.counts = {"ok": 0, "fail": 0, "skip": 0}
+
+    # -------------------------------------------------------- posisi
+    def _cell(self, pos: int) -> tuple[int, int]:
+        return (pos, self.col0) if self.down else (self.row0, pos)
+
+    def _status_cell(self, row: int, col: int) -> tuple[int, int]:
+        return (row, self.status_line) if self.down else (self.status_line, col)
+
+    def _text(self, row: int, col: int) -> str:
+        return _guard(self.book.get_text, self.sheet, row, col)
+
+    def __iter__(self) -> Iterator[str]:
+        ctx = self.ctx
+        start = f"{col_letter(self.col0)}{self.row0}"
+        ctx.log.info("Loop sel: sheet '%s', mulai %s %s.", self.sheet, start,
+                     "ke bawah" if self.down else "ke samping")
+        prev_shift = ctx.extra.get(SHIFT_KEY)
+        pos = self.row0 if self.down else self.col0
+        rounds = 0
+        try:
+            while True:
+                ctx.token.check()
+                if self.last_pos and pos > self.last_pos:
+                    break
+                if self.count_limit and rounds >= self.count_limit:
+                    break
+                if pos > (1_048_576 if self.down else 16_384):
+                    break
+                row, col = self._cell(pos)
+                value = self._text(row, col)
+                if is_blank(value) or not value.strip():
+                    if self.mode == "kosong":
+                        break
+                    pos += 1
+                    continue
+                if self.skip_success and self.status_line:
+                    status = self._text(*self._status_cell(row, col))
+                    if status.strip().casefold() == STATUS_OK.casefold():
+                        self.counts["skip"] += 1
+                        pos += 1
+                        continue
+                if rounds >= self.max_rounds:
+                    ctx.log.warning("Batas putaran pengaman (%d) tercapai; loop sel berhenti "
+                                    "di %s%d.", self.max_rounds, col_letter(col), row)
+                    break
+                if rounds and self.delay_s:
+                    ctx.token.sleep(self.delay_s / max(0.1, float(ctx.speed or 1.0)))
+                rounds += 1
+                self.cur = (row, col)
+                ctx.extra[SHIFT_KEY] = (row - self.row0, col - self.col0)
+                ctx.variables.set(self.variable, value)
+                ctx.variables.set("baris", str(row))
+                ctx.variables.set("kolom", col_letter(col))
+                ctx.variables.set("putaran", str(rounds))
+                yield f"sel {col_letter(col)}{row}"
+                pos += 1
+        finally:
+            self.cur = None
+            if prev_shift is None:
+                ctx.extra.pop(SHIFT_KEY, None)
+            else:
+                ctx.extra[SHIFT_KEY] = prev_shift
+
+    # -------------------------------------------------------- status
+    def _write_header(self) -> None:
+        """Tulis judul 'Status' jika data punya baris/kolom judul dan tempatnya kosong."""
+        self._header_done = True
+        if self.down and self.row0 > 1:
+            data_head, status_head = (self.row0 - 1, self.col0), (self.row0 - 1, self.status_line)
+        elif not self.down and self.col0 > 1:
+            data_head, status_head = (self.row0, self.col0 - 1), (self.status_line, self.col0 - 1)
+        else:
+            return
+        if self._text(*data_head).strip() and not self._text(*status_head).strip():
+            _guard(self.book.set, self.sheet, status_head[0], status_head[1], "Status", True)
+
+    def _mark(self, status: str) -> None:
+        if self.cur is None or not self.status_line or self.ctx.dry_run:
+            return
+        if not self._header_done:
+            self._write_header()
+        row, col = self._status_cell(*self.cur)
+        _guard(self.book.set, self.sheet, row, col, status[:500], True)
+        # Simpan tiap putaran supaya progres aman jika macro dihentikan.
+        _guard(self.book.save)
+
+    def iteration_ok(self) -> None:
+        self.counts["ok"] += 1
+        self._mark(STATUS_OK)
+
+    def iteration_failed(self, message: str) -> None:
+        self.counts["fail"] += 1
+        where = f"{col_letter(self.cur[1])}{self.cur[0]}" if self.cur else "?"
+        self.ctx.log.error("Sel %s gagal: %s Lanjut ke sel berikutnya.", where, message)
+        self._mark(f"{STATUS_FAIL}: {message}")
+
+    def stopped(self) -> None:
+        try:
+            self._mark(f"{STATUS_STOP} {datetime.now():%d/%m/%Y %H:%M}")
+        except StepError as exc:
+            self.ctx.log.error("Status sel tidak bisa ditulis: %s", exc)
+
+    def finished(self) -> None:
+        c = self.counts
+        msg = f"Loop sel selesai: {c['ok']} berhasil, {c['fail']} gagal"
+        if c["skip"]:
+            msg += f", {c['skip']} dilewati karena sudah Berhasil"
+        self.ctx.log.info("%s.", msg)
+        if c["fail"]:
+            self.ctx.extra.setdefault("excel_failed_rows", 0)
+            self.ctx.extra["excel_failed_rows"] += c["fail"]
+
+
+@action("excel_for_each_cell")
+def run_excel_for_each_cell(ctx: RunContext, step: Step) -> CellLoop:
+    return CellLoop(ctx, step)
+
+
+@action("excel_copy_cell")
+def run_excel_copy_cell(ctx: RunContext, step: Step) -> None:
+    p = step.params
+    book = current_book(ctx)
+    sheet = sheet_param(ctx, step)
+    ref = ctx.render(str(p.get("cell", ""))).strip()
+    row, col = _guard(parse_cell, ref)
+    if p.get("follow_loop", True):
+        dr, dc = ctx.extra.get(SHIFT_KEY) or (0, 0)
+        row, col = row + dr, col + dc
+    if row < 1 or col < 1:
+        raise StepError(f"Sel hasil geseran di luar lembar kerja (baris {row}, kolom {col}).")
+    value = _guard(book.get_text, sheet, row, col)
+    name = str(p.get("variable", "")).strip() or "sel"
+    ctx.variables.set(name, value)
+    where = f"{col_letter(col)}{row}"
+    if not p.get("to_clipboard", True):
+        ctx.log.info("Sel %s = “%s” → {{%s}}", where, value[:80], name)
+        return
+    if ctx.dry_run:
+        ctx.log.info("(dry run) Sel %s = “%s” → {{%s}}. Clipboard tidak diubah.", where,
+                     value[:80], name)
+        return
+    setter = ctx.extra.get("set_clipboard") or _set_clipboard
+    last_exc: Exception | None = None
+    for _ in range(5):   # clipboard kadang sedang dikunci aplikasi lain
+        try:
+            setter(value)
+            break
+        except Exception as exc:
+            last_exc = exc
+            ctx.token.sleep(0.1)
+    else:
+        raise StepError(f"Clipboard tidak bisa diisi: {last_exc}")
+    ctx.log.info("Sel %s disalin: “%s” → {{%s}} + clipboard", where, value[:80], name)
+
+
+__all__ = ["RowLoop", "CellLoop", "ExcelSession", "session", "resolve_col", "alias", "parse_assignments"]

@@ -80,6 +80,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "hotkey_pause": "f10",
     "hotkey_stop": "f12",
     "hotkey_wait": "f8",
+    "hotkey_loop": "f7",
     "last_macro": "",
     "window_geometry": "",
     "window_state": "",

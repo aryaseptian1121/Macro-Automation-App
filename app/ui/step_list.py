@@ -288,6 +288,7 @@ class StepListWidget(QWidget):
     stepsChanged = Signal()               # isi daftar berubah (untuk status/dirty)
     editRequested = Signal()              # dobel klik baris / tombol ✎
     runStepRequested = Signal(int)        # tombol ▶ di baris
+    wrapLoopRequested = Signal()          # "Jadikan pengulangan" untuk step terpilih
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -357,7 +358,7 @@ class StepListWidget(QWidget):
         bar.addStretch(1)
         bar.addWidget(self.add_btn)
         for act in (self.act_duplicate, self.act_delete, self.act_up, self.act_down,
-                    self.act_toggle):
+                    self.act_toggle, self.act_wrap_loop):
             btn = QToolButton()
             btn.setDefaultAction(act)
             bar.addWidget(btn)
@@ -395,6 +396,9 @@ class StepListWidget(QWidget):
                              "Ctrl+Down")
         self.act_toggle = make("⚙  Aktif/Nonaktif", "Aktifkan atau nonaktifkan step terpilih",
                                self.toggle_selected_enabled)
+        self.act_wrap_loop = make("🔁  Jadikan pengulangan",
+                                  "Ulangi step terpilih untuk tiap sel Excel (ke bawah/ke "
+                                  "samping sampai sel kosong)", self.wrapLoopRequested.emit)
 
     def build_add_menu(self, parent: QWidget) -> QMenu:
         menu = QMenu("Tambah step", parent)
@@ -422,6 +426,7 @@ class StepListWidget(QWidget):
         menu.addSeparator()
         for act in (self.act_duplicate, self.act_delete, self.act_toggle):
             menu.addAction(act)
+        menu.addAction(self.act_wrap_loop)
         menu.addSeparator()
         menu.addAction(self.act_up)
         menu.addAction(self.act_down)
@@ -431,7 +436,7 @@ class StepListWidget(QWidget):
         editable = self.view.isEnabled() and not self._locked
         has_sel = bool(self.selected_rows()) and editable
         for act in (self.act_duplicate, self.act_delete, self.act_up, self.act_down,
-                    self.act_toggle):
+                    self.act_toggle, self.act_wrap_loop):
             act.setEnabled(has_sel)
         self.add_btn.setEnabled(editable)
 
@@ -515,6 +520,39 @@ class StepListWidget(QWidget):
         steps[insert_at:insert_at] = items
         ids = tuple(s.id for s in items)
         self._commit(text, steps, (ids, ids[-1] if ids else ""))
+
+    def wrap_check(self) -> str:
+        """Pesan kenapa step terpilih tidak bisa dibungkus; "" jika bisa."""
+        rows = self.selected_rows()
+        if not rows:
+            return "Pilih dulu step yang mau diulang."
+        if rows != list(range(rows[0], rows[-1] + 1)):
+            return "Pilih step yang berurutan (tanpa loncat)."
+        steps = self.model.steps
+        trial = steps[:rows[0]] + [new_step("excel_for_each_cell")] + steps[rows[0]:rows[-1] + 1] \
+            + [new_step("end")] + steps[rows[-1] + 1:]
+        before = analyze_structure(steps).problems
+        after = analyze_structure(trial).problems
+        inner = analyze_structure(steps[rows[0]:rows[-1] + 1]).problems
+        if len(after) > len(before) or inner:
+            return ("Pilihan memotong blok lain (Jika/Ulangi). Pilih seluruh blok beserta "
+                    "'Akhir blok'-nya, atau hanya step di dalam satu blok.")
+        return ""
+
+    def wrap_selected(self, opener: Step, replacements: dict[str, Step] | None = None) -> bool:
+        """Bungkus step terpilih (berurutan) dengan ``opener`` ... ``end``."""
+        if self.wrap_check():
+            return False
+        rows = self.selected_rows()
+        steps = self._working_copy()
+        inner = steps[rows[0]:rows[-1] + 1]
+        reps = replacements or {}
+        inner = [reps[s.id].copy() if s.id in reps else s for s in inner]
+        opener = opener.copy()
+        end = new_step("end")
+        steps[rows[0]:rows[-1] + 1] = [opener, *inner, end]
+        self._commit("Jadikan pengulangan", steps, ((opener.id,), opener.id))
+        return True
 
     def duplicate_selected(self) -> None:
         rows = self.selected_rows()

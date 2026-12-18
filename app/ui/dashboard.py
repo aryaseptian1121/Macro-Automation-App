@@ -230,7 +230,8 @@ class DashboardPage(QWidget):
         frame, lay = _card("Hotkey global")
         row = QHBoxLayout()
         row.setSpacing(10)
-        self.badges = {"wait": HotkeyBadge("F8", "Tunggu loading (saat rekam)"),
+        self.badges = {"loop": HotkeyBadge("F7", "Tanda pengulangan (saat rekam)"),
+                       "wait": HotkeyBadge("F8", "Tunggu loading (saat rekam)"),
                        "record": HotkeyBadge("F9", "Rekam / stop rekam"),
                        "pause": HotkeyBadge("F10", "Jeda / lanjut"),
                        "stop": HotkeyBadge("F12", "STOP DARURAT", danger=True)}
@@ -243,9 +244,10 @@ class DashboardPage(QWidget):
         pill_row.addStretch(1)
         lay.addLayout(pill_row)
         lay.addLayout(row)
-        lay.addWidget(_hint("Tes: tekan F8, F9, F10, atau F12 di jendela mana pun. Kotak yang "
-                            "sesuai akan menyala hijau. Saat siap, F9 langsung mulai merekam. "
-                            "Saat merekam, F8 menyisipkan step tunggu sampai tombol/teks muncul."))
+        lay.addWidget(_hint("Tes: tekan F7, F8, F9, F10, atau F12 di jendela mana pun. Kotak "
+                            "yang sesuai akan menyala. Saat siap, F9 langsung mulai merekam. "
+                            "Saat merekam, F8 menyisipkan step tunggu sampai tombol/teks muncul, "
+                            "dan F7 menandai satu putaran Excel yang diulang tiap sel."))
         lay.addStretch(1)
         self.set_hotkey_status(False, "Belum aktif.")
         return frame

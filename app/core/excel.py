@@ -525,6 +525,64 @@ class ComBook(Book):
             log.debug("Workbook COM tidak bisa ditutup: %s", exc)
 
 
+# ------------------------------------------------- sel aktif (saat merekam)
+class ActiveCell:
+    """Sel yang sedang dipilih di Excel yang terbuka."""
+
+    def __init__(self, path: str, book: str, sheet: str, row: int, col: int,
+                 last_row: int, last_col: int) -> None:
+        self.path = path          # "" jika workbook belum pernah disimpan
+        self.book = book          # nama workbook, misalnya Data.xlsx
+        self.sheet = sheet
+        self.row = row
+        self.col = col
+        self.last_row = last_row  # batas data terpakai di sheet (UsedRange)
+        self.last_col = last_col
+
+    @property
+    def address(self) -> str:
+        return f"{col_letter(self.col)}{self.row}"
+
+    def __repr__(self) -> str:
+        return f"ActiveCell({self.book}!{self.sheet}!{self.address})"
+
+
+def active_cell(app: Any = None) -> ActiveCell | None:
+    """Sel aktif di Excel yang sedang terbuka; None jika Excel tidak terbuka.
+
+    Dipanggil dari thread mana pun (COM disiapkan di thread pemanggil).
+    """
+    try:
+        import pywintypes
+        import win32com.client
+    except ImportError:
+        return None
+    com_init()
+    try:
+        if app is None:
+            app = win32com.client.GetActiveObject("Excel.Application")
+
+        def read() -> ActiveCell | None:
+            cell = app.ActiveCell
+            if cell is None:
+                return None
+            ws = cell.Worksheet
+            wb = ws.Parent
+            used = ws.UsedRange
+            path = str(wb.Path or "")
+            full = str(wb.FullName) if path else ""
+            return ActiveCell(full, str(wb.Name), str(ws.Name), int(cell.Row),
+                              int(cell.Column),
+                              int(used.Row) + int(used.Rows.Count) - 1,
+                              int(used.Column) + int(used.Columns.Count) - 1)
+        # Tanpa _com_retry: jangan sampai UI/perekam menunggu lama saat Excel
+        # sedang sibuk (misalnya sel sedang diedit).
+        return read()
+    except (pywintypes.com_error, AttributeError, TypeError) as exc:
+        log.debug("Sel aktif Excel tidak bisa dibaca: %s", exc)
+        return None
+
+
 # ---------------------------------------------------------------- buka
 def open_book(path: Path, mode: str = "auto", backups_dir: Path | None = None) -> Book:
     path = Path(path)
@@ -549,4 +607,4 @@ def open_book(path: Path, mode: str = "auto", backups_dir: Path | None = None) -
 
 __all__ = ["Book", "OpenpyxlBook", "ComBook", "ExcelError", "open_book", "parse_cell",
            "col_index", "col_letter", "to_text", "smart_value", "make_backup", "is_blank",
-           "running_workbook", "com_init"]
+           "running_workbook", "com_init", "ActiveCell", "active_cell"]
