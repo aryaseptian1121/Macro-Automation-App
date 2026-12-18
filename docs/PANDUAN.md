@@ -13,6 +13,20 @@ pemrograman.
   folder `MacroFlow`.
 - Aplikasi berjalan offline. Tidak ada data yang dikirim ke internet.
 
+### Bagian-bagian jendela
+
+- **Daftar Flow (kiri):** semua flow (macro) yang sudah disimpan. Klik untuk memilih,
+  klik dua kali untuk membuka di Editor, atau klik tombol **▶** di kartunya untuk
+  langsung menjalankan. Titik warna menunjukkan hasil run terakhir: hijau berhasil,
+  merah gagal, kuning dihentikan, abu-abu belum pernah dijalankan.
+- **Navigasi (kiri bawah):** Beranda, Buka Editor, Flow tersimpan, Buka folder laporan.
+- **Flow tersimpan:** buka dari navigasi, tekan **Ctrl+3**, atau menu
+  **Flow → Lihat semua flow tersimpan**. Di sini terlihat semua flow dalam tabel, dan
+  isi langkah flow yang dipilih tampil di kanan tanpa perlu membuka Editor. Dari sini
+  Anda juga bisa menjalankan, menduplikat, mengganti nama, meng-export, dan menghapus flow.
+- **Menu Flow → Buka flow / Jalankan flow:** pilih flow langsung dari menu.
+- **Gambar latar:** ganti lewat **Tampilan → Ganti gambar latar…**.
+
 ## 2. Tombol penting (berlaku di jendela mana pun)
 
 | Tombol | Fungsi |
@@ -32,7 +46,7 @@ layar.
 3. Tekan **F9**. Lakukan pekerjaan seperti biasa: klik, ketik, pakai shortcut.
 4. Tekan **F9** lagi untuk berhenti. Step hasil rekaman muncul di daftar step.
 5. Klik **Simpan** (Ctrl+S).
-6. Klik **Play**. Setelah hitung mundur 3 detik, macro berjalan.
+6. Klik **Play** (atau tekan F5 saat jendela MacroFlow aktif). Setelah hitung mundur 3 detik, macro berjalan.
 
 Tips:
 

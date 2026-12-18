@@ -21,15 +21,15 @@ RADIUS = 8.0
 
 BADGE_COLORS = {
     "normal": (theme.BADGE_BG, theme.BADGE_FG),
-    "muted": ("#2a2224", "#8c8083"),
-    "warn": ("#3d2f17", theme.WARN_YELLOW),
+    "muted": ("#14ffffff", "#9c8a8f"),
+    "warn": ("#40F59E0B", theme.WARN_YELLOW),
     "error": (theme.ERROR_BADGE_BG, theme.ERROR_BADGE_FG),
 }
 
 STATE_STYLE = {  # isi, garis
-    "mulai": ("#22331f", theme.OK_GREEN),
-    "berhasil": (theme.PANEL_2, "#2f5a37"),
-    "gagal": ("#2e1418", theme.ACCENT),
+    "mulai": (theme.RUNNING_BG, theme.OK_GREEN),
+    "berhasil": (theme.SUCCESS_BG, "#9910B981"),
+    "gagal": (theme.FAILED_BG, theme.RECORD_RED),
 }
 
 
@@ -62,7 +62,7 @@ class StepRowDelegate(QStyledItemDelegate):
         flags = index.data(ROLE_FLAGS) or {}
         fill, line = QColor(theme.PANEL_2), QColor(theme.BORDER_SOFT)
         if flags.get("error"):
-            fill = QColor("#2a1719")   # penanda utamanya garis merah di kiri (lihat _paint_card)
+            fill = QColor("#30E11D48")   # penanda utamanya garis merah di kiri (lihat _paint_card)
         if state in STATE_STYLE:
             fill, line = (QColor(c) for c in STATE_STYLE[state])
         if option.state & QStyle.StateFlag.State_Selected:

@@ -85,6 +85,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "window_state": "",
     "splitter_main": "",
     "splitter_top": "",
+    "splitter_body": "",
+    "splitter_editor": "",
+    "background_image": "",      # "" = latar bawaan (assets/background.jpg)
     "log_level": "INFO",
 }
 

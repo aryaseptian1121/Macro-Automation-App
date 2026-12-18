@@ -133,17 +133,34 @@ belum, shortcut menjalankan `pythonw.exe main.py` (tanpa jendela terminal); tamb
 `--source` untuk memaksa cara ini. Jalankan ulang perintah ini jika folder dipindah. Shortcut di Start Menu bisa di-pin ke
 taskbar (klik kanan → Pin to taskbar).
 
-## Tampilan Editor
+## Tampilan
 
-- **Kiri:** daftar macro dengan tab kategori (Semua, Otomasi, Input Data, Draft),
-  kotak cari, dan titik status run terakhir (hijau berhasil, merah gagal, kuning
-  dihentikan). Klik kanan macro untuk mengubah kategori.
-- **Tengah:** statistik (step aktif, estimasi durasi, success rate, run terakhir)
-  dan daftar step. Tombol ▶ di baris menjalankan step itu saja, ✎ membuka editornya.
-  Step yang gagal di run terakhir ditandai garis merah dan badge error.
-- **Kanan:** tab Step, Macro (termasuk kategori), dan Variabel.
+Latar jendela memakai gambar `assets/background.jpg` dengan panel kaca buram di atasnya.
+Gambar latar bisa diganti lewat **Tampilan → Ganti gambar latar…** (kembali ke bawaan:
+**Tampilan → Pakai gambar latar bawaan**).
+
+- **Atas:** logo, menu (File, Edit, Flow, Jalankan, Tampilan, Bantuan), kotak cari
+  macro/perintah (Ctrl+K), pilihan kecepatan, dan status. Di bawahnya tombol Rekam (F9),
+  Play (F5), Dari step terpilih, Satu step, Dry run, Simpan, Undo, Redo.
+- **Kiri (selalu tampil): Daftar Flow.** Semua flow tersimpan dengan kotak cari, tab
+  kategori, titik status run terakhir (hijau berhasil, merah gagal, kuning dihentikan,
+  emas = flow aktif), jumlah langkah, dan kapan terakhir dijalankan/diubah. Klik = pilih,
+  klik dua kali = buka di Editor, tombol ▶ = langsung jalankan, klik kanan = kategori,
+  ganti nama, duplikat, export, hapus. Di bawahnya navigasi Beranda, Buka Editor, Flow
+  tersimpan, dan Buka folder laporan.
+- **Halaman Beranda (Ctrl+1):** status, aksi cepat, hotkey global, info layar & DPI,
+  tes otomatis, progres fase.
+- **Halaman Editor (Ctrl+2):** statistik (step aktif, estimasi durasi, success rate, run
+  terakhir) dan daftar step di tengah; tab Step, Macro, dan Variabel di kanan. Tombol ▶
+  di baris menjalankan step itu saja, ✎ membuka editornya. Step yang gagal di run
+  terakhir ditandai garis merah dan badge error.
+- **Halaman Flow tersimpan (Ctrl+3, atau menu Flow → Lihat semua flow tersimpan):**
+  tabel semua flow (nama, kategori, jumlah langkah, terakhir dijalankan, status, kapan
+  diubah) yang bisa dicari dan diurutkan, plus pratinjau urutan langkah flow yang dipilih
+  (blok Jika/Ulangi menjorok ke dalam). Tombol: Buka di Editor, Jalankan, Duplikat, Ganti
+  nama, Export ZIP, Buka folder, Hapus.
+- **Menu Flow:** Buka flow ▸ dan Jalankan flow ▸ berisi daftar semua flow tersimpan.
 - **Bawah:** Log & Debugger dengan filter Semua/Info/Error/Peringatan dan Export Log.
-- **Toolbar:** kotak cari macro/perintah (Ctrl+K), pilihan kecepatan, dan status.
 
 Riwayat run disimpan di `macros/<folder>/runs.json` (200 run terakhir, tidak ikut di
 export ZIP). Success rate hanya menghitung run penuh sungguhan: dry run, satu step, dan
@@ -278,7 +295,7 @@ diperbesar 2x.
 
 ```
 main.py            titik masuk aplikasi
-app/ui/            jendela utama, daftar step, editor step, panel log, tema
+app/ui/            jendela utama, efek kaca, daftar flow, editor step, panel log, tema
 app/core/          perekam, pemutar, locator, OCR, Excel, laporan, DPI, keamanan (F12)
 app/actions/       aksi mouse, keyboard, tunggu, OCR, jendela, Excel, logika
 app/storage/       penyimpanan macro, pengaturan, logger, riwayat run
@@ -286,7 +303,7 @@ app/selftest.py    tes mandiri (MacroFlow.exe --self-test)
 tests/             unit test (pytest)
 tools/             build_exe.py (build .exe) dan buat_shortcut.py
 docs/PANDUAN.md    panduan pengguna
-assets/            ikon aplikasi
+assets/            ikon aplikasi dan gambar latar (background.jpg)
 ```
 
 ## Folder data

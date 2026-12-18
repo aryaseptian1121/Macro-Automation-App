@@ -110,7 +110,7 @@ def test_state_changes_lock_and_unlock_ui(window):
 
 def test_hotkey_flash_and_screen_info(window):
     window.dashboard.flash_hotkey("stop")
-    assert "#2f5d2f" in window.dashboard.badges["stop"].styleSheet()
+    assert window.dashboard.badges["stop"].property("lit") is True
     window.dashboard.refresh_screen_info()
     assert "DPI awareness" in window.dashboard.dpi_label.text()
     assert "Monitor 1" in window.dashboard.monitor_label.text()

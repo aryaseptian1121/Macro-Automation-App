@@ -14,8 +14,9 @@ from PySide6.QtWidgets import (QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLab
                                QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy,
                                QVBoxLayout, QWidget)
 
+from app.ui.glass import GlassFrame
 from app.ui.run_controller import STATE_LABELS
-from app.ui.theme import ACCENT, OK_GREEN, RECORD_RED, WARN_YELLOW
+from app.ui.theme import AMBER, OK_GREEN, RECORD_RED, WARN_YELLOW
 
 PHASES: tuple[tuple[str, bool], ...] = (
     ("Kerangka aplikasi, format JSON, simpan/muat, daftar step", True),
@@ -29,15 +30,31 @@ PHASES: tuple[tuple[str, bool], ...] = (
 )
 
 STATE_COLORS = {"siap": OK_GREEN, "merekam": RECORD_RED, "jeda_rekam": WARN_YELLOW,
-                "hitung_mundur": ACCENT, "memutar": ACCENT, "jeda_putar": WARN_YELLOW}
+                "hitung_mundur": AMBER, "memutar": AMBER, "jeda_putar": WARN_YELLOW}
+STATE_NOTES = {"siap": "MacroFlow aktif",
+               "merekam": "F9 berhenti · F10 jeda · F8 tunggu loading",
+               "jeda_rekam": "F10 lanjut · F9 berhenti",
+               "hitung_mundur": "F12 untuk batal",
+               "memutar": "F12 stop darurat · F10 jeda",
+               "jeda_putar": "F10 lanjut · F12 stop"}
+
+KEYCAP_STYLE = (
+    "QLabel {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {top}, stop:1 {bottom});"
+    " border: 1px solid {border}; border-bottom: 3px solid {shadow}; border-radius: 12px;"
+    " padding: 6px 4px; color: {text}; }}")
+KEYCAP_NORMAL = dict(top="rgba(255,255,255,34)", bottom="rgba(255,255,255,10)",
+                     border="rgba(255,255,255,55)", shadow="rgba(0,0,0,90)", text="#f3eaec")
+KEYCAP_DANGER = dict(top="rgba(225,29,72,80)", bottom="rgba(225,29,72,30)",
+                     border="rgba(255,99,132,150)", shadow="rgba(80,0,20,140)", text="#ffd0d9")
+KEYCAP_LIT = dict(top="rgba(16,185,129,150)", bottom="rgba(16,185,129,70)",
+                  border="#10B981", shadow="rgba(0,60,40,160)", text="#ffffff")
 
 
 def _card(title: str) -> tuple[QFrame, QVBoxLayout]:
-    frame = QFrame()
-    frame.setObjectName("card")
+    frame = GlassFrame("card")
     lay = QVBoxLayout(frame)
-    lay.setContentsMargins(14, 10, 14, 12)
-    lay.setSpacing(6)
+    lay.setContentsMargins(18, 14, 18, 16)
+    lay.setSpacing(8)
     label = QLabel(title)
     label.setObjectName("cardTitle")
     lay.addWidget(label)
@@ -52,19 +69,27 @@ def _hint(text: str) -> QLabel:
 
 
 class HotkeyBadge(QLabel):
-    def __init__(self, key: str, desc: str) -> None:
-        super().__init__(f"{key}\n{desc}")
+    """Keycap kaca; menyala hijau sebentar saat hotkey-nya ditekan."""
+
+    def __init__(self, key: str, desc: str, danger: bool = False) -> None:
+        super().__init__()
+        self.key, self.desc, self.danger = key, desc, danger
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setMinimumSize(96, 52)
+        self.setMinimumSize(104, 60)
+        self.setWordWrap(True)
+        self.setTextFormat(Qt.TextFormat.RichText)
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(lambda: self._paint(False))
         self._paint(False)
 
     def _paint(self, lit: bool) -> None:
-        bg, border = ("#2f5d2f", OK_GREEN) if lit else ("#2b2b2c", "#4a4a4a")
-        self.setStyleSheet(f"QLabel {{ background: {bg}; border: 1px solid {border};"
-                           " border-radius: 6px; font-weight: bold; padding: 4px; }")
+        self.setProperty("lit", lit)
+        colors = KEYCAP_LIT if lit else (KEYCAP_DANGER if self.danger else KEYCAP_NORMAL)
+        self.setStyleSheet(KEYCAP_STYLE.format(**colors))
+        sub = "#ffd0d9" if self.danger and not lit else ("#eafff6" if lit else "#b5a3a8")
+        self.setText(f'<div style="font-size:13pt; font-weight:600">{self.key}</div>'
+                     f'<div style="font-size:8pt; color:{sub}">{self.desc}</div>')
 
     def flash(self) -> None:
         self._paint(True)
@@ -80,6 +105,7 @@ class DashboardPage(QWidget):
     newMacroRequested = Signal()
     demoRequested = Signal()
     dryRunToggled = Signal(bool)
+    reportRequested = Signal()
 
     def __init__(self, base_dir: Path, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -87,24 +113,27 @@ class DashboardPage(QWidget):
         self._proc: QProcess | None = None
 
         content = QWidget()
+        content.setObjectName("page")
         grid = QGridLayout(content)
-        grid.setContentsMargins(12, 12, 12, 12)
-        grid.setHorizontalSpacing(12)
-        grid.setVerticalSpacing(12)
+        grid.setContentsMargins(0, 0, 4, 0)
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(14)
         grid.addWidget(self._build_status(), 0, 0)
         grid.addWidget(self._build_actions(), 0, 1)
         grid.addWidget(self._build_hotkeys(), 1, 0)
         grid.addWidget(self._build_screen(), 1, 1)
         grid.addWidget(self._build_tests(), 2, 0)
         grid.addWidget(self._build_phases(), 2, 1)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(0, 3)
+        grid.setColumnStretch(1, 2)
         grid.setRowStretch(3, 1)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidget(content)
+        scroll.viewport().setAutoFillBackground(False)
+        content.setAutoFillBackground(False)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(scroll)
@@ -116,19 +145,38 @@ class DashboardPage(QWidget):
 
     # ----------------------------------------------------------- kartu
     def _build_status(self) -> QFrame:
-        frame, lay = _card("Status")
+        frame, lay = _card("Status & Aksi Cepat")
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        self.state_dot = QLabel("●")
+        self.state_dot.setObjectName("bigState")
         self.state_label = QLabel()
         self.state_label.setObjectName("bigState")
+        self.state_note = QLabel()
+        self.state_note.setObjectName("bigState")
+        head.addWidget(self.state_dot)
+        head.addWidget(self.state_label)
+        head.addWidget(self.state_note)
+        head.addStretch(1)
+        lay.addLayout(head)
+        self.report_link = QLabel(
+            'MacroFlow siap digunakan. <a href="#laporan" style="color:#fcd38a; '
+            'text-decoration:none">Buka laporan terakhir.</a>')
+        self.report_link.setObjectName("hint")
+        self.report_link.linkActivated.connect(lambda _href: self.reportRequested.emit())
+        lay.addWidget(self.report_link)
         self.macro_label = QLabel()
         self.macro_label.setWordWrap(True)
         self.record_label = QLabel()
         self.result_label = QLabel("Belum ada macro yang dijalankan.")
         self.result_label.setWordWrap(True)
         self.result_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        lay.addWidget(self.state_label)
+        lay.addSpacing(4)
         lay.addWidget(self.macro_label)
         lay.addWidget(self.record_label)
-        lay.addWidget(QLabel("Hasil terakhir:"))
+        last = QLabel("Hasil terakhir:")
+        last.setObjectName("hint")
+        lay.addWidget(last)
         lay.addWidget(self.result_label)
         lay.addStretch(1)
         self.set_macro_summary(None, 0, 0)
@@ -138,13 +186,14 @@ class DashboardPage(QWidget):
     def _build_actions(self) -> QFrame:
         frame, lay = _card("Aksi cepat")
         self.btn_record = QPushButton("●  Rekam  (F9)")
-        self.btn_play = QPushButton("▶  Play")
+        self.btn_play = QPushButton("▶  Play  (F5)")
         self.btn_pause = QPushButton("❚❚  Jeda  (F10)")
         self.btn_stop = QPushButton("■  Stop  (F12)")
         self.btn_record.setObjectName("btnRecord")
         self.btn_play.setObjectName("btnPlay")
         self.btn_stop.setObjectName("btnStop")
         row = QGridLayout()
+        row.setSpacing(8)
         for i, btn in enumerate((self.btn_record, self.btn_play, self.btn_pause, self.btn_stop)):
             btn.setMinimumHeight(40)
             btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -167,6 +216,7 @@ class DashboardPage(QWidget):
         self.btn_new.clicked.connect(self.newMacroRequested)
         self.btn_demo.clicked.connect(self.demoRequested)
         for btn in (self.btn_editor, self.btn_new, self.btn_demo):
+            btn.setObjectName("btnSmall")
             row2.addWidget(btn)
         lay.addLayout(row2)
         lay.addWidget(_hint(
@@ -179,16 +229,20 @@ class DashboardPage(QWidget):
     def _build_hotkeys(self) -> QFrame:
         frame, lay = _card("Hotkey global")
         row = QHBoxLayout()
+        row.setSpacing(10)
         self.badges = {"wait": HotkeyBadge("F8", "Tunggu loading (saat rekam)"),
                        "record": HotkeyBadge("F9", "Rekam / stop rekam"),
                        "pause": HotkeyBadge("F10", "Jeda / lanjut"),
-                       "stop": HotkeyBadge("F12", "STOP DARURAT")}
+                       "stop": HotkeyBadge("F12", "STOP DARURAT", danger=True)}
         for badge in self.badges.values():
             row.addWidget(badge)
-        lay.addLayout(row)
         self.hotkey_status = QLabel()
-        self.hotkey_status.setWordWrap(True)
-        lay.addWidget(self.hotkey_status)
+        self.hotkey_status.setObjectName("pill")
+        pill_row = QHBoxLayout()
+        pill_row.addWidget(self.hotkey_status)
+        pill_row.addStretch(1)
+        lay.addLayout(pill_row)
+        lay.addLayout(row)
         lay.addWidget(_hint("Tes: tekan F8, F9, F10, atau F12 di jendela mana pun. Kotak yang "
                             "sesuai akan menyala hijau. Saat siap, F9 langsung mulai merekam. "
                             "Saat merekam, F8 menyisipkan step tunggu sampai tombol/teks muncul."))
@@ -207,7 +261,8 @@ class DashboardPage(QWidget):
         self.cursor_label.setObjectName("mono")
         self.under_label = QLabel()
         self.under_label.setWordWrap(True)
-        refresh = QPushButton("Muat ulang info layar")
+        refresh = QPushButton("↻  Muat ulang info layar")
+        refresh.setObjectName("btnSmall")
         refresh.clicked.connect(self.refresh_screen_info)
         lay.addWidget(self.dpi_label)
         lay.addWidget(self.monitor_label)
@@ -233,7 +288,9 @@ class DashboardPage(QWidget):
         self.tests_output.setObjectName("logView")
         self.tests_output.setReadOnly(True)
         self.tests_output.setMinimumHeight(130)
+        self.tests_output.hide()
         lay.addWidget(self.tests_output, 1)
+        lay.addStretch(0)
         tests_dir = self.base_dir / "tests"
         if getattr(sys, "frozen", False) or not tests_dir.is_dir():
             self.btn_tests.setEnabled(False)
@@ -246,8 +303,8 @@ class DashboardPage(QWidget):
         frame, lay = _card("Progres fase")
         for i, (name, done) in enumerate(PHASES, start=1):
             mark, color = ("✓", OK_GREEN) if done else ("○", "#7a7a7a")
-            label = QLabel(f'<span style="color:{color}; font-weight:bold">{mark}</span>'
-                           f"&nbsp; Fase {i}: {name}")
+            label = QLabel(f'<span style="color:{color}; font-weight:bold; font-size:11pt">'
+                           f"{mark}</span>&nbsp;&nbsp;<b>Fase {i}:</b> {name}")
             lay.addWidget(label)
         lay.addStretch(1)
         return frame
@@ -255,8 +312,13 @@ class DashboardPage(QWidget):
     # -------------------------------------------------------- pembaruan
     def set_state(self, state: str) -> None:
         color = STATE_COLORS.get(state, "#dddddd")
-        self.state_label.setText(STATE_LABELS.get(state, state))
+        self.state_label.setText(STATE_LABELS.get(state, state).lstrip("●▶❚ ").strip())
         self.state_label.setStyleSheet(f"color: {color};")
+        self.state_dot.setStyleSheet(f"color: {color};")
+        note = STATE_NOTES.get(state, "")
+        self.state_note.setText(f"- {note}" if note else "")
+        self.state_note.setStyleSheet(f"color: {color};" if state == "siap"
+                                      else "color: #b5a3a8; font-size: 10pt;")
         ready = state == "siap"
         recording = state in ("merekam", "jeda_rekam")
         self.btn_record.setText("■  Stop rekam  (F9)" if recording else "●  Rekam  (F9)")
@@ -301,8 +363,10 @@ class DashboardPage(QWidget):
         self.result_label.setText(text)
 
     def set_hotkey_status(self, ok: bool, text: str) -> None:
-        color = OK_GREEN if ok else RECORD_RED
-        self.hotkey_status.setText(f'<span style="color:{color}">●</span> {text}')
+        self.hotkey_status.setText(f"●  {text}")
+        self.hotkey_status.setProperty("tone", "" if ok else "bad")
+        self.hotkey_status.style().unpolish(self.hotkey_status)
+        self.hotkey_status.style().polish(self.hotkey_status)
 
     def flash_hotkey(self, action: str) -> None:
         badge = self.badges.get(action)
@@ -315,9 +379,12 @@ class DashboardPage(QWidget):
             from app.core import dpi, winapi
             mode = dpi.current_mode()
             ok = mode == "Per-Monitor V2"
-            color = OK_GREEN if ok else RECORD_RED
-            self.dpi_label.setText(f'DPI awareness: <span style="color:{color}">'
-                                   f"<b>{mode}</b></span>")
+            if ok:
+                badge = ('<span style="background-color:rgba(16,185,129,60); color:#6EE7B7;">'
+                         f"&nbsp;{mode}&nbsp;</span>")
+            else:
+                badge = f'<span style="color:{RECORD_RED}"><b>{mode}</b></span>'
+            self.dpi_label.setText(f"DPI awareness: {badge}")
             lines = []
             for m in winapi.monitors():
                 tag = " (utama)" if m.primary else ""
@@ -356,6 +423,7 @@ class DashboardPage(QWidget):
         if self._proc is not None:
             return
         self.tests_output.clear()
+        self.tests_output.show()
         self.tests_label.setText("Menjalankan tes…")
         self.btn_tests.setEnabled(False)
         proc = QProcess(self)

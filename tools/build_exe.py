@@ -26,7 +26,7 @@ WORK = ROOT / "build" / "pyinstaller"
 STAGE = WORK / "dist"
 DIST = ROOT / "dist" / NAME
 USER_DATA = ("macros", "logs", "backups", "settings.json")
-PROGRAM_ITEMS = (f"{NAME}.exe", "_internal", "assets")
+PROGRAM_ITEMS = (f"{NAME}.exe", "_internal", "assets", "docs")
 
 HIDDEN_IMPORTS = (
     "pynput.keyboard._win32",
@@ -79,6 +79,9 @@ def install_program(stage_dir: Path) -> None:
     shutil.copy2(stage_dir / f"{NAME}.exe", DIST / f"{NAME}.exe")
     shutil.copytree(stage_dir / "_internal", DIST / "_internal")
     shutil.copytree(ROOT / "assets", DIST / "assets")
+    # Panduan pengguna (menu Bantuan > Panduan pengguna).
+    (DIST / "docs").mkdir(exist_ok=True)
+    shutil.copy2(ROOT / "docs" / "PANDUAN.md", DIST / "docs" / "PANDUAN.md")
 
 
 def copy_user_data_first_time() -> list[str]:

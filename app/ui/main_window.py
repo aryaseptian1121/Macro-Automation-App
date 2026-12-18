@@ -8,12 +8,12 @@ from pathlib import Path
 
 import psutil
 from PySide6.QtCore import QByteArray, QStringListModel, Qt, QTimer
-from PySide6.QtGui import QAction, QCloseEvent, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QComboBox, QCompleter, QFileDialog, QFrame, QGridLayout,
-                               QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
-                               QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton,
-                               QSizePolicy, QSplitter, QTabBar, QTabWidget, QToolBar,
-                               QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtGui import QAction, QCloseEvent, QColor, QKeySequence, QPixmap, QShortcut
+from PySide6.QtWidgets import (QButtonGroup, QComboBox, QCompleter, QFileDialog, QFrame,
+                               QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+                               QListWidget, QListWidgetItem, QMainWindow, QMenu, QMenuBar,
+                               QMessageBox, QPushButton, QSizePolicy, QSplitter, QTabBar,
+                               QTabWidget, QToolBar, QVBoxLayout, QWidget)
 
 from app.core.player import RunOptions, RunResult
 from app.core.schema import CATEGORY_CHOICES, Macro, Step, new_step
@@ -22,16 +22,19 @@ from app.storage.logger import get_logger
 from app.storage.macro_repo import MacroRepoError, MacroRepository
 from app.storage.settings import APP_NAME, AppPaths, AppSettings
 from app.ui.dashboard import DashboardPage
+from app.ui.flow_library import FlowLibraryPage
+from app.ui.glass import Backdrop, GlassFrame, paint_window_backdrop, style_title_bar
 from app.ui.log_panel import LogPanel
 from app.ui.macro_list_delegate import (ROLE_CATEGORY, ROLE_ERROR, ROLE_FOLDER, ROLE_STATUS,
                                         ROLE_SUBTITLE, STATUS_TEXT, MacroItemDelegate,
-                                        format_when, macro_subtitle)
+                                        flow_subtitle, format_when)
 from app.ui.macro_props import MacroPropertiesWidget
 from app.ui.overlay_status import StatusOverlay
 from app.ui.run_controller import STATE_LABELS, RunController
 from app.ui.step_editor import StepEditor
 from app.ui.step_list import StepListWidget
-from app.ui.theme import ACCENT, WARN_YELLOW
+from app.ui.theme import (ACCENT, BG, WARN_YELLOW, app_icon_path,
+                          default_background_path)
 from app.ui.wait_capture import WaitCapture
 
 log = get_logger("ui")
@@ -80,15 +83,21 @@ class MainWindow(QMainWindow):
         self._run_meta: dict | None = None
         self._syncing_speed = False
         self._commands: dict[str, object] = {}
+        self._title_styled = False
+        self._entries: list = []
 
+        self.setObjectName("mainWindow")
         self.setMinimumSize(1100, 680)
         self.resize(1440, 880)
+        self.backdrop = Backdrop()
+        self._load_backdrop()
 
         self.step_list = StepListWidget()
         self.editor = StepEditor()
         self.props = MacroPropertiesWidget()
         self.log_panel = LogPanel(paths.logs)
         self.dashboard = DashboardPage(paths.base)
+        self.library = FlowLibraryPage(self.repo)
         self.overlay = StatusOverlay()
         self.controller = RunController(paths.logs, {
             "record": settings.get("hotkey_record"), "pause": settings.get("hotkey_pause"),
@@ -101,6 +110,7 @@ class MainWindow(QMainWindow):
 
         self._build_actions()
         self._build_layout()
+        self._build_header()
         self._build_toolbar()
         self._build_menu()
         self._connect()
@@ -131,7 +141,7 @@ class MainWindow(QMainWindow):
                 act.setShortcut(QKeySequence(shortcut))
             return act
 
-        self.act_new = make("Macro baru", "Buat macro baru", self.new_macro,
+        self.act_new = make("Flow baru", "Buat flow (macro) baru", self.new_macro,
                             QKeySequence.StandardKey.New)
         self.act_save = make("💾 Simpan", "Simpan macro (Ctrl+S)", self.save_current,
                              QKeySequence.StandardKey.Save)
@@ -142,61 +152,76 @@ class MainWindow(QMainWindow):
 
         # F9/F10/F12 sengaja TIDAK dipasang sebagai shortcut QAction: hotkey
         # global sudah menanganinya, dan shortcut ganda akan terpicu dua kali.
-        self.act_record = make("● Rekam", "Mulai/stop merekam ke macro ini (F9)",
+        self.act_record = make("● Rekam (F9)", "Mulai/stop merekam ke macro ini (F9)",
                                self.toggle_recording)
         self.act_stop = make("■ Stop", "Hentikan rekam/playback (F12 = stop darurat)",
                              lambda: self.controller.stop())
-        self.act_play = make("▶ Play", "Jalankan macro dari awal", lambda: self.play())
+        self.act_play = make("▶ Play", "Jalankan macro dari awal (F5)", lambda: self.play(),
+                             "F5")
         self.act_pause = make("❚❚ Jeda", "Jeda/lanjutkan rekam atau playback (F10)",
                               lambda: self.controller.toggle_pause())
         self.act_play_from = make("⤓ Dari step terpilih",
                                   "Jalankan mulai dari step yang dipilih", self.play_from_selected)
         self.act_play_step = make("⏵ Satu step", "Jalankan hanya step yang dipilih",
                                   self.play_selected_step)
-        self.act_dry_run = make("🐞 Dry run", "Jalankan tanpa klik/ketik sungguhan: hanya "
+        self.act_dry_run = make("🎭 Dry run", "Jalankan tanpa klik/ketik sungguhan: hanya "
                                 "mencari target dan mencatat ke log")
         self.act_dry_run.setCheckable(True)
         self.act_dry_run.toggled.connect(self._on_dry_run_toggled)
         self.act_home = make("Beranda", "Buka halaman Beranda",
-                             lambda: self.tabs.setCurrentWidget(self.dashboard))
+                             lambda: self.show_page(self.dashboard), "Ctrl+1")
+        self.act_editor = make("Editor", "Buka Editor flow",
+                               lambda: self.show_page(self.top_split), "Ctrl+2")
+        self.act_library = make("Lihat semua flow tersimpan",
+                                "Daftar semua flow yang sudah disimpan beserta isinya",
+                                lambda: self.show_page(self.library), "Ctrl+3")
         self.act_demo = make("Buat macro demo Notepad…",
                              "Buat contoh macro yang membuka Notepad dan mengetik teks",
                              self.create_demo_macro)
 
         stack = self.step_list.undo_stack
-        self.act_undo = stack.createUndoAction(self, "↶ Undo")
+        self.act_undo = stack.createUndoAction(self, "↩ Undo")
         self.act_undo.setShortcut(QKeySequence.StandardKey.Undo)
-        self.act_redo = stack.createRedoAction(self, "↷ Redo")
+        self.act_redo = stack.createRedoAction(self, "↪ Redo")
         self.act_redo.setShortcuts([QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")])
 
-    def _build_toolbar(self) -> None:
-        tb = QToolBar("Utama")
-        tb.setObjectName("mainToolbar")
-        tb.setMovable(False)
-        tb.setFloatable(False)
-        tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        tb.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)
-        for act in (self.act_record, self.act_stop, self.act_play, self.act_pause):
-            tb.addAction(act)
-        tb.widgetForAction(self.act_record).setObjectName("tbRecord")
-        tb.addSeparator()
-        for act in (self.act_play_from, self.act_play_step, self.act_dry_run):
-            tb.addAction(act)
-        tb.addSeparator()
-        tb.addAction(self.act_save)
-        tb.addAction(self.act_undo)
-        tb.addAction(self.act_redo)
+    def _build_header(self) -> None:
+        """Baris atas: logo, menu, kotak cari di tengah, kecepatan, dan status."""
+        header = QWidget()
+        header.setObjectName("header")
+        grid = QGridLayout(header)
+        grid.setContentsMargins(14, 8, 14, 4)
+        grid.setHorizontalSpacing(12)
 
-        spacer = QWidget()
-        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        tb.addWidget(spacer)
+        left = QHBoxLayout()
+        left.setSpacing(8)
+        logo = QLabel()
+        icon = app_icon_path()
+        if icon is not None:
+            pix = QPixmap(str(icon))
+            if not pix.isNull():
+                dpr = self.devicePixelRatioF() or 1.0
+                pix = pix.scaled(int(24 * dpr), int(24 * dpr),
+                                 Qt.AspectRatioMode.KeepAspectRatio,
+                                 Qt.TransformationMode.SmoothTransformation)
+                pix.setDevicePixelRatio(dpr)
+                logo.setPixmap(pix)
+        name = QLabel(APP_NAME)
+        name.setObjectName("appName")
+        self.menu_bar = QMenuBar()
+        self.menu_bar.setObjectName("headerMenu")
+        self.menu_bar.setNativeMenuBar(False)
+        left.addWidget(logo)
+        left.addWidget(name)
+        left.addWidget(self.menu_bar)
+        left.addStretch(1)
 
         self.command_box = QLineEdit()
-        self.command_box.setObjectName("searchBox")
+        self.command_box.setObjectName("commandBox")
         self.command_box.setPlaceholderText("🔍  Cari macro atau perintah…  (Ctrl+K)")
         self.command_box.setClearButtonEnabled(True)
-        self.command_box.setMinimumWidth(260)
-        self.command_box.setMaximumWidth(340)
+        self.command_box.setMinimumWidth(280)
+        self.command_box.setMaximumWidth(460)
         self.command_model = QStringListModel(self)
         self.completer = QCompleter(self.command_model, self)
         self.completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
@@ -207,30 +232,69 @@ class MainWindow(QMainWindow):
         self.completer.activated[str].connect(self.run_command)
         self.command_box.returnPressed.connect(
             lambda: self.run_command(self.command_box.text()))
-        tb.addWidget(self.command_box)
         self.shortcut_command = QShortcut(QKeySequence("Ctrl+K"), self)
         self.shortcut_command.activated.connect(self._focus_command_box)
 
+        right = QHBoxLayout()
+        right.setSpacing(8)
+        right.addStretch(1)
         speed_label = QLabel("Kecepatan")
-        speed_label.setObjectName("hint")
-        tb.addWidget(speed_label)
+        speed_label.setObjectName("speedLabel")
         self.speed_combo = QComboBox()
         self.speed_combo.setToolTip("Kecepatan playback: hanya memengaruhi jeda antar step")
         for value in SPEED_CHOICES:
             self.speed_combo.addItem(f"{value:g}x", value)
         self.speed_combo.setCurrentIndex(SPEED_CHOICES.index(1.0))
         self.speed_combo.currentIndexChanged.connect(self._on_speed_combo)
-        tb.addWidget(self.speed_combo)
-
         self.status_pill = QLabel()
         self.status_pill.setObjectName("statusPill")
-        tb.addWidget(self.status_pill)
+        right.addWidget(speed_label)
+        right.addWidget(self.speed_combo)
+        right.addSpacing(4)
+        right.addWidget(self.status_pill)
+
+        left_w, right_w = QWidget(), QWidget()
+        left_w.setLayout(left)
+        right_w.setLayout(right)
+        for w in (left_w, right_w):
+            w.setObjectName("header")
+            w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        left.setContentsMargins(0, 0, 0, 0)
+        right.setContentsMargins(0, 0, 0, 0)
+        grid.addWidget(left_w, 0, 0)
+        grid.addWidget(self.command_box, 0, 1)
+        grid.addWidget(right_w, 0, 2)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 0)
+        grid.setColumnStretch(2, 1)
+        self.setMenuWidget(header)
+        self.header = header
+
+    def _build_toolbar(self) -> None:
+        tb = QToolBar("Utama")
+        tb.setObjectName("mainToolbar")
+        tb.setMovable(False)
+        tb.setFloatable(False)
+        tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        tb.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)
+        tb.setContentsMargins(10, 0, 10, 0)
+        tb.addAction(self.act_record)
+        tb.addAction(self.act_play)
+        tb.widgetForAction(self.act_record).setObjectName("tbRecord")
+        tb.widgetForAction(self.act_play).setObjectName("tbPlay")
+        tb.addSeparator()
+        for act in (self.act_play_from, self.act_play_step, self.act_dry_run):
+            tb.addAction(act)
+        tb.addSeparator()
+        tb.addAction(self.act_save)
+        tb.addAction(self.act_undo)
+        tb.addAction(self.act_redo)
         self.addToolBar(Qt.ToolBarArea.TopToolBarArea, tb)
         self.toolbar = tb
         self._rebuild_commands()
 
     def _build_menu(self) -> None:
-        mb = self.menuBar()
+        mb = self.menu_bar
         m_file = mb.addMenu("&File")
         m_file.addAction(self.act_new)
         m_file.addAction(self.act_save)
@@ -249,6 +313,21 @@ class MainWindow(QMainWindow):
         m_edit.addAction(self.step_list.act_delete)
         m_edit.addAction(self.step_list.act_toggle)
 
+        m_flow = mb.addMenu("F&low")
+        m_flow.addAction(self.act_library)
+        m_flow.addSeparator()
+        self.menu_open_flow = m_flow.addMenu("Buka flow")
+        self.menu_run_flow = m_flow.addMenu("Jalankan flow")
+        self.menu_open_flow.aboutToShow.connect(
+            lambda: self._fill_flow_menu(self.menu_open_flow, self.open_flow))
+        self.menu_run_flow.aboutToShow.connect(
+            lambda: self._fill_flow_menu(self.menu_run_flow, self.play_flow))
+        m_flow.addSeparator()
+        m_flow.addAction(self.act_new)
+        m_flow.addAction(self.act_import)
+        act_macros = m_flow.addAction("Buka folder semua flow")
+        act_macros.triggered.connect(lambda: self._open_path(self.paths.macros))
+
         m_run = mb.addMenu("&Jalankan")
         for act in (self.act_record, self.act_play, self.act_play_from, self.act_play_step,
                     self.act_pause, self.act_stop):
@@ -266,87 +345,121 @@ class MainWindow(QMainWindow):
 
         m_view = mb.addMenu("&Tampilan")
         m_view.addAction(self.act_home)
-        act_editor = m_view.addAction("Editor")
-        act_editor.triggered.connect(lambda: self.tabs.setCurrentWidget(self.top_split))
+        m_view.addAction(self.act_editor)
+        m_view.addAction(self.act_library)
+        m_view.addSeparator()
+        act_bg = m_view.addAction("Ganti gambar latar…")
+        act_bg.triggered.connect(self.choose_background)
+        act_bg_default = m_view.addAction("Pakai gambar latar bawaan")
+        act_bg_default.triggered.connect(lambda: self.set_background(""))
 
         m_help = mb.addMenu("&Bantuan")
+        guide = m_help.addAction("Panduan pengguna")
+        guide.triggered.connect(self._open_guide)
         about = m_help.addAction("Tentang MacroFlow")
         about.triggered.connect(self._show_about)
 
-    def _build_left_panel(self) -> QFrame:
-        left = QFrame()
-        left.setObjectName("panel")
-        left.setMinimumWidth(250)
-        lay = QVBoxLayout(left)
-        lay.setContentsMargins(10, 10, 10, 10)
-        lay.setSpacing(8)
+    def _fill_flow_menu(self, menu: QMenu, handler) -> None:
+        menu.clear()
+        entries = [e for e in self._entries if not e.error]
+        if not entries:
+            act = menu.addAction("(belum ada flow tersimpan)")
+            act.setEnabled(False)
+            return
+        ready = not self.controller.busy
+        for entry in entries:
+            act = menu.addAction(f"{entry.name}   ·   {entry.step_count} langkah")
+            act.setEnabled(ready)
+            act.triggered.connect(lambda _c=False, f=entry.folder: handler(f))
 
-        title = QLabel("Daftar macro")
+    def _build_sidebar(self) -> QFrame:
+        side = GlassFrame("panel")
+        side.setMinimumWidth(260)
+        lay = QVBoxLayout(side)
+        lay.setContentsMargins(14, 14, 14, 12)
+        lay.setSpacing(10)
+
+        title = QLabel("Daftar Flow")
         title.setObjectName("panelTitle")
-        self.btn_add_macro = QToolButton()
-        self.btn_add_macro.setObjectName("iconButton")
-        self.btn_add_macro.setText("＋")
-        self.btn_add_macro.setToolTip("Buat macro baru")
+        self.flow_count = QLabel("0")
+        self.flow_count.setObjectName("countBadge")
+        self.btn_add_macro = QPushButton("＋  Flow Baru")
+        self.btn_add_macro.setObjectName("btnSmall")
+        self.btn_add_macro.setToolTip("Buat flow (macro) baru")
         head = QHBoxLayout()
+        head.setSpacing(8)
         head.addWidget(title)
+        head.addWidget(self.flow_count)
         head.addStretch(1)
         head.addWidget(self.btn_add_macro)
+
+        self.macro_search = QLineEdit()
+        self.macro_search.setObjectName("searchBox")
+        self.macro_search.setPlaceholderText("🔍  Cari flow…")
+        self.macro_search.setClearButtonEnabled(True)
 
         self.category_tabs = QTabBar()
         self.category_tabs.setObjectName("segTabs")
         self.category_tabs.setExpanding(False)
         self.category_tabs.setUsesScrollButtons(False)
+        self.category_tabs.setDrawBase(False)
         self.category_tabs.addTab("Semua")
         self.category_tabs.setTabData(0, "")
         for value, text in CATEGORY_CHOICES:
             i = self.category_tabs.addTab(text)
             self.category_tabs.setTabData(i, value)
 
-        self.macro_search = QLineEdit()
-        self.macro_search.setObjectName("searchBox")
-        self.macro_search.setPlaceholderText("🔍  Cari macro…")
-        self.macro_search.setClearButtonEnabled(True)
-
         self.macro_list = QListWidget()
         self.macro_list.setObjectName("macroList")
-        self.macro_list.setItemDelegate(MacroItemDelegate(self.macro_list))
+        self.macro_delegate = MacroItemDelegate(self.macro_list)
+        self.macro_list.setItemDelegate(self.macro_delegate)
         self.macro_list.setMouseTracking(True)
         self.macro_list.setSpacing(1)
         self.macro_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.macro_empty = QLabel("Tidak ada macro yang cocok.")
+        self.macro_list.viewport().setAutoFillBackground(False)
+        self.macro_list.setToolTip("Klik: pilih flow · Klik dua kali: buka di Editor · "
+                                   "▶: jalankan · Klik kanan: menu")
+        self.macro_empty = QLabel("Tidak ada flow yang cocok.")
         self.macro_empty.setObjectName("hint")
         self.macro_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.macro_empty.setWordWrap(True)
         self.macro_empty.hide()
 
-        self.btn_new = QPushButton("Baru")
-        self.btn_dup = QPushButton("Duplikat")
-        self.btn_rename = QPushButton("Ganti nama")
-        self.btn_delete = QPushButton("Hapus")
-        self.btn_import = QPushButton("Import ZIP")
-        self.btn_export = QPushButton("Export ZIP")
-        self.btn_folder = QPushButton("Buka folder")
-        grid = QGridLayout()
-        grid.setSpacing(6)
-        buttons = (self.btn_new, self.btn_dup, self.btn_rename, self.btn_delete,
-                   self.btn_import, self.btn_export)
-        for i, btn in enumerate(buttons):
-            grid.addWidget(btn, i // 2, i % 2)
-        grid.addWidget(self.btn_folder, 3, 0, 1, 2)
+        line = QFrame()
+        line.setFixedHeight(1)
+        line.setStyleSheet("background: rgba(255, 255, 255, 30);")
+
+        self.nav_home = QPushButton("🏠   Beranda")
+        self.nav_editor = QPushButton("📝   Buka Editor")
+        self.nav_library = QPushButton("📚   Flow tersimpan")
+        self.nav_reports = QPushButton("📂   Buka folder laporan")
+        self.nav_group = QButtonGroup(self)
+        self.nav_group.setExclusive(True)
+        for btn in (self.nav_home, self.nav_editor, self.nav_library, self.nav_reports):
+            btn.setObjectName("navButton")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        for btn in (self.nav_home, self.nav_editor, self.nav_library):
+            btn.setCheckable(True)
+            self.nav_group.addButton(btn)
+        self.nav_home.setToolTip("Halaman Beranda (Ctrl+1)")
+        self.nav_editor.setToolTip("Editor langkah flow (Ctrl+2)")
+        self.nav_library.setToolTip("Lihat semua flow tersimpan beserta isinya (Ctrl+3)")
 
         lay.addLayout(head)
-        lay.addWidget(self.category_tabs)
         lay.addWidget(self.macro_search)
+        lay.addWidget(self.category_tabs)
         lay.addWidget(self.macro_list, 1)
         lay.addWidget(self.macro_empty)
-        lay.addLayout(grid)
-        return left
+        lay.addWidget(line)
+        for btn in (self.nav_home, self.nav_editor, self.nav_library, self.nav_reports):
+            lay.addWidget(btn)
+        return side
 
     def _build_center_panel(self) -> QFrame:
-        center = QFrame()
-        center.setObjectName("panel")
+        center = GlassFrame("panel")
         lay = QVBoxLayout(center)
-        lay.setContentsMargins(8, 8, 8, 8)
-        lay.setSpacing(6)
+        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setSpacing(8)
         self.chip_steps = self._make_chip("Step aktif dari total step")
         self.chip_estimate = self._make_chip("Perkiraan durasi satu run penuh")
         self.chip_rate = self._make_chip("Persentase run penuh yang berhasil "
@@ -378,14 +491,13 @@ class MainWindow(QMainWindow):
         widget.style().polish(widget)
 
     def _build_layout(self) -> None:
-        left = self._build_left_panel()
+        self.sidebar = self._build_sidebar()
         center = self._build_center_panel()
 
-        right = QFrame()
-        right.setObjectName("panel")
+        right = GlassFrame("panel")
         right.setMinimumWidth(330)
         right_lay = QVBoxLayout(right)
-        right_lay.setContentsMargins(8, 8, 8, 8)
+        right_lay.setContentsMargins(12, 12, 12, 12)
         self.right_tabs = QTabWidget()
         self.right_tabs.setObjectName("sideTabs")
         self.right_tabs.addTab(self.editor, "Step")
@@ -394,18 +506,22 @@ class MainWindow(QMainWindow):
         right_lay.addWidget(self.right_tabs)
 
         self.top_split = QSplitter(Qt.Orientation.Horizontal)
-        self.top_split.addWidget(left)
         self.top_split.addWidget(center)
         self.top_split.addWidget(right)
-        self.top_split.setStretchFactor(0, 0)
-        self.top_split.setStretchFactor(1, 1)
-        self.top_split.setStretchFactor(2, 0)
-        self.top_split.setSizes([280, 720, 400])
+        self.top_split.setStretchFactor(0, 1)
+        self.top_split.setStretchFactor(1, 0)
+        self.top_split.setSizes([720, 470])
+        self.top_split.setChildrenCollapsible(False)
 
+        # Halaman: Beranda, Editor, Flow tersimpan. Tab bar disembunyikan;
+        # pindah halaman lewat navigasi sidebar atau menu Tampilan.
         self.tabs = QTabWidget()
         self.tabs.setObjectName("mainTabs")
         self.tabs.addTab(self.dashboard, "Beranda")
         self.tabs.addTab(self.top_split, "Editor")
+        self.tabs.addTab(self.library, "Flow Tersimpan")
+        self.tabs.tabBar().hide()
+        self.tabs.setDocumentMode(True)
 
         self.main_split = QSplitter(Qt.Orientation.Vertical)
         self.main_split.addWidget(self.tabs)
@@ -413,31 +529,61 @@ class MainWindow(QMainWindow):
         self.main_split.setStretchFactor(0, 1)
         self.main_split.setSizes([660, 190])
 
+        self.body_split = QSplitter(Qt.Orientation.Horizontal)
+        self.body_split.addWidget(self.sidebar)
+        self.body_split.addWidget(self.main_split)
+        self.body_split.setStretchFactor(0, 0)
+        self.body_split.setStretchFactor(1, 1)
+        self.body_split.setSizes([290, 1130])
+        self.body_split.setChildrenCollapsible(False)
+
         central = QWidget()
         central.setObjectName("central")
         central_lay = QVBoxLayout(central)
-        central_lay.setContentsMargins(8, 0, 8, 4)
-        central_lay.addWidget(self.main_split)
+        central_lay.setContentsMargins(14, 2, 14, 8)
+        central_lay.addWidget(self.body_split)
         self.setCentralWidget(central)
 
+        self.ready_label = QLabel("")
         self.status_label = QLabel("")
         self.perf_label = QLabel("")
+        self.statusBar().addWidget(self.ready_label, 1)
         self.statusBar().addPermanentWidget(self.status_label)
         self.statusBar().addPermanentWidget(self.perf_label)
+        self.statusBar().setSizeGripEnabled(False)
 
     def _connect(self) -> None:
         self.macro_list.currentItemChanged.connect(self._on_macro_item_changed)
         self.macro_list.customContextMenuRequested.connect(self._show_macro_menu)
+        self.macro_list.itemDoubleClicked.connect(
+            lambda item: self.open_flow(item.data(ROLE_FOLDER)))
+        self.macro_delegate.playClicked.connect(self.play_flow)
         self.category_tabs.currentChanged.connect(lambda _i: self._apply_macro_filter())
         self.macro_search.textChanged.connect(lambda _t: self._apply_macro_filter())
         self.btn_add_macro.clicked.connect(self.new_macro)
-        self.btn_new.clicked.connect(self.new_macro)
-        self.btn_dup.clicked.connect(self.duplicate_macro)
-        self.btn_rename.clicked.connect(self.rename_macro)
-        self.btn_delete.clicked.connect(self.delete_macro)
-        self.btn_import.clicked.connect(self.import_macro)
-        self.btn_export.clicked.connect(self.export_macro)
-        self.btn_folder.clicked.connect(self.open_macro_folder)
+
+        self.nav_home.clicked.connect(lambda: self.show_page(self.dashboard))
+        self.nav_editor.clicked.connect(lambda: self.show_page(self.top_split))
+        self.nav_library.clicked.connect(lambda: self.show_page(self.library))
+        self.nav_reports.clicked.connect(self.open_report_folder)
+        self.tabs.currentChanged.connect(self._on_page_changed)
+        self._on_page_changed(self.tabs.currentIndex())
+
+        lib = self.library
+        lib.openRequested.connect(self.open_flow)
+        lib.playRequested.connect(self.play_flow)
+        lib.actionRequested.connect(self._on_library_action)
+        lib.newRequested.connect(self.new_macro)
+        lib.importRequested.connect(self.import_macro)
+        lib.macrosFolderRequested.connect(lambda: self._open_path(self.paths.macros))
+        # Nama lama tombol kelola macro (dipakai di tempat lain & tes).
+        self.btn_new = lib.btn_new
+        self.btn_import = lib.btn_import
+        self.btn_dup = lib.btn_dup
+        self.btn_rename = lib.btn_rename
+        self.btn_delete = lib.btn_delete
+        self.btn_export = lib.btn_export
+        self.btn_folder = lib.btn_folder
 
         self.step_list.currentStepChanged.connect(self._on_current_step_changed)
         self.step_list.stepsChanged.connect(self._on_steps_changed)
@@ -468,18 +614,113 @@ class MainWindow(QMainWindow):
         d.playRequested.connect(lambda: self.play())
         d.pauseRequested.connect(c.toggle_pause)
         d.stopRequested.connect(lambda: c.stop())
-        d.openEditorRequested.connect(lambda: self.tabs.setCurrentWidget(self.top_split))
+        d.openEditorRequested.connect(lambda: self.show_page(self.top_split))
         d.newMacroRequested.connect(self.new_macro)
         d.demoRequested.connect(self.create_demo_macro)
         d.dryRunToggled.connect(self.act_dry_run.setChecked)
+        d.reportRequested.connect(self.open_latest_report)
         self._on_state_changed("siap")
+
+    # ------------------------------------------------------------ halaman
+    def show_page(self, page: QWidget) -> None:
+        self.tabs.setCurrentWidget(page)
+
+    def _on_page_changed(self, _index: int) -> None:
+        page = self.tabs.currentWidget()
+        for btn, target in ((self.nav_home, self.dashboard), (self.nav_editor, self.top_split),
+                            (self.nav_library, self.library)):
+            if target is page:
+                btn.setChecked(True)
+        if page is self.library:
+            self.library.select_folder(self.current_folder)
+
+    def open_flow(self, folder: str | None) -> bool:
+        """Pilih flow lalu tampilkan di Editor. False jika batal/tidak ada."""
+        if not folder or self.controller.busy:
+            return False
+        self._reveal_folder(folder)
+        if self.current_folder != folder:
+            return False
+        self.show_page(self.top_split)
+        return True
+
+    def play_flow(self, folder: str | None) -> None:
+        """Tombol ▶ di kartu flow / menu Flow: pilih flow itu lalu jalankan."""
+        if not folder or self.controller.busy:
+            return
+        self._reveal_folder(folder)
+        if self.current_folder == folder:
+            self.play()
+
+    def _on_library_action(self, name: str, folder: str) -> None:
+        if self.controller.busy and name != "folder":
+            return
+        if name == "folder":
+            self._open_path(self.repo.folder_path(folder))
+            return
+        self._reveal_folder(folder)
+        if self._selected_folder() != folder:
+            return   # pindah flow dibatalkan (perubahan belum disimpan)
+        {"duplikat": self.duplicate_macro, "ganti_nama": self.rename_macro,
+         "hapus": self.delete_macro, "export": self.export_macro}[name]()
+
+    # --------------------------------------------------------- gambar latar
+    def _load_backdrop(self) -> None:
+        custom = str(self.settings.get("background_image") or "")
+        path = Path(custom) if custom and Path(custom).is_file() else default_background_path()
+        if not self.backdrop.load(path) and path is not None:
+            log.warning("Gambar latar tidak bisa dibuka: %s", path)
+        self.backdrop.resize(self.size())
+        self.update()
+
+    def choose_background(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Pilih gambar latar", str(Path.home() / "Pictures"),
+            "Gambar (*.jpg *.jpeg *.png *.bmp *.webp)")
+        if path:
+            self.set_background(path)
+
+    def set_background(self, path: str) -> None:
+        self.settings.set("background_image", path)
+        self._load_backdrop()
+        if path and self.backdrop.path is not None and str(self.backdrop.path) != path:
+            QMessageBox.warning(self, "Gambar tidak bisa dipakai",
+                                "File itu tidak bisa dibuka sebagai gambar. "
+                                "Latar bawaan dipakai.")
+            self.settings.set("background_image", "")
+        try:
+            self.settings.save()
+        except OSError as exc:
+            log.warning("Pengaturan tidak tersimpan: %s", exc)
+
+    def paintEvent(self, event) -> None:  # noqa: N802 (API Qt)
+        paint_window_backdrop(self, self.backdrop, QColor(BG))
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        self.backdrop.resize(self.size())
+        super().resizeEvent(event)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if not self._title_styled:
+            self._title_styled = True
+            style_title_bar(self)
+
+    def _open_guide(self) -> None:
+        for path in (self.paths.base / "docs" / "PANDUAN.md",
+                     self.paths.base / "PANDUAN.md"):
+            if path.is_file():
+                self._open_path(path)
+                return
+        QMessageBox.information(self, "Panduan", "File panduan (docs/PANDUAN.md) tidak ditemukan.")
 
     # ---------------------------------------------------------- state jendela
     def _restore_window_state(self) -> None:
         for key, fn in (("window_geometry", self.restoreGeometry),
                         ("window_state", self.restoreState),
                         ("splitter_main", self.main_split.restoreState),
-                        ("splitter_top", self.top_split.restoreState)):
+                        ("splitter_body", self.body_split.restoreState),
+                        ("splitter_editor", self.top_split.restoreState)):
             value = self.settings.get(key)
             if value:
                 fn(QByteArray.fromBase64(value.encode("ascii")))
@@ -491,7 +732,8 @@ class MainWindow(QMainWindow):
         self.settings.set("window_geometry", enc(self.saveGeometry()))
         self.settings.set("window_state", enc(self.saveState()))
         self.settings.set("splitter_main", enc(self.main_split.saveState()))
-        self.settings.set("splitter_top", enc(self.top_split.saveState()))
+        self.settings.set("splitter_body", enc(self.body_split.saveState()))
+        self.settings.set("splitter_editor", enc(self.top_split.saveState()))
         self.settings.set("last_macro", self.current_folder or "")
         try:
             self.settings.save()
@@ -509,10 +751,12 @@ class MainWindow(QMainWindow):
                     self.act_stop, self.act_pause, self.act_save, self.act_new,
                     self.act_import, self.act_export, self.act_demo, self.act_dry_run):
             label = act.text().replace("&", "")
-            label = label.lstrip("●■▶❚⤓⏵🐞💾 ").strip()
+            label = label.lstrip("●■▶❚⤓⏵🎭💾 ").strip()
             commands[f"Perintah: {label}"] = act
         commands["Perintah: Buka Beranda"] = self.act_home
-        commands["Perintah: Buka Editor"] = lambda: self.tabs.setCurrentWidget(self.top_split)
+        commands["Perintah: Buka Editor"] = self.act_editor
+        commands["Perintah: Lihat semua flow tersimpan"] = self.act_library
+        commands["Perintah: Ganti gambar latar"] = self.choose_background
         commands["Perintah: Export log"] = self.log_panel.export_log
         for i in range(self.macro_list.count()):
             item = self.macro_list.item(i)
@@ -543,10 +787,9 @@ class MainWindow(QMainWindow):
                 return False
             target.trigger()
         elif isinstance(target, str):
-            self.tabs.setCurrentWidget(self.top_split)
             self.category_tabs.setCurrentIndex(0)
             self.macro_search.clear()
-            self._select_folder_in_list(target)
+            self.open_flow(target)
         else:
             target()  # type: ignore[operator]
         return True
@@ -556,7 +799,8 @@ class MainWindow(QMainWindow):
         self.macro_list.blockSignals(True)
         try:
             self.macro_list.clear()
-            for entry in self.repo.list():
+            self._entries = self.repo.list()
+            for entry in self._entries:
                 item = QListWidgetItem(entry.name)
                 item.setData(ROLE_FOLDER, entry.folder)
                 category = entry.category
@@ -568,15 +812,20 @@ class MainWindow(QMainWindow):
                     item.setToolTip(entry.error)
                 else:
                     item.setData(ROLE_STATUS, entry.last_status)
-                    item.setData(ROLE_SUBTITLE, macro_subtitle(
-                        entry.step_count, entry.last_status, entry.last_time))
+                    item.setData(ROLE_SUBTITLE, flow_subtitle(
+                        entry.step_count, entry.last_time, entry.modified))
                     tip = entry.description or "(tanpa deskripsi)"
-                    item.setToolTip(f"{tip}\n{entry.step_count} step")
+                    status = STATUS_TEXT.get(entry.last_status, entry.last_status)
+                    when = format_when(entry.last_time)
+                    item.setToolTip(f"{tip}\n{entry.step_count} langkah · {status}"
+                                    + (f" ({when})" if when else ""))
                 self.macro_list.addItem(item)
                 if entry.folder == self.current_folder:
                     self.macro_list.setCurrentItem(item)
         finally:
             self.macro_list.blockSignals(False)
+        self.flow_count.setText(str(len(self._entries)))
+        self.library.set_entries(self._entries, self.current_folder)
         self._apply_macro_filter()
         self._update_macro_buttons()
         if hasattr(self, "command_model"):
@@ -593,9 +842,9 @@ class MainWindow(QMainWindow):
             item.setHidden(hide)
             visible += not hide
         self.macro_empty.setVisible(visible == 0)
-        self.macro_empty.setText("Belum ada macro. Klik ＋ atau ● Rekam."
+        self.macro_empty.setText("Belum ada flow. Klik ＋ Flow Baru atau ● Rekam."
                                  if self.macro_list.count() == 0
-                                 else "Tidak ada macro yang cocok.")
+                                 else "Tidak ada flow yang cocok.")
 
     def visible_macro_names(self) -> list[str]:
         return [self.macro_list.item(i).text() for i in range(self.macro_list.count())
@@ -621,10 +870,7 @@ class MainWindow(QMainWindow):
 
     def _update_macro_buttons(self) -> None:
         has = self._selected_folder() is not None
-        for btn in (self.btn_dup, self.btn_rename, self.btn_delete, self.btn_export,
-                    self.btn_folder):
-            btn.setEnabled(has)
-        self.act_export.setEnabled(has)
+        self.act_export.setEnabled(has and not self.controller.busy)
         self.act_save.setEnabled(self.macro is not None)
 
     def _show_macro_menu(self, pos) -> None:
@@ -833,6 +1079,10 @@ class MainWindow(QMainWindow):
         self._update_status()
 
     def _update_status(self) -> None:
+        state = getattr(self.controller, "state", "siap")
+        head = "Ready" if state == "siap" else STATE_LABELS.get(state, state).lstrip("●▶❚ ")
+        active = f"{self.macro.name} aktif" if self.macro is not None else "Belum ada flow dipilih"
+        self.ready_label.setText(f"{head}  •  {active}")
         if self.macro is None:
             self.status_label.setText("Belum ada macro terbuka")
             self.dashboard.set_macro_summary(None, 0, 0)
@@ -859,7 +1109,7 @@ class MainWindow(QMainWindow):
             memory = f"{mem_mb:.0f} MB"
         except psutil.Error:
             memory = "-"
-        self.perf_label.setText(f"Runtime: {runtime}  ·  Memory: {memory}")
+        self.perf_label.setText(f"Runtime: {runtime}  •  Memory: {memory}")
 
     def _on_steps_changed(self) -> None:
         self.editor.set_block_names(list(self.step_list.structure().block_names))
@@ -1319,7 +1569,7 @@ class MainWindow(QMainWindow):
         self._set_tone(self.status_pill, "state", state)
         if state == "memutar" and self._run_started is None:
             self._run_started = time.monotonic()
-        self.act_record.setText("■ Stop rekam" if recording else "● Rekam")
+        self.act_record.setText("■ Stop rekam" if recording else "● Rekam (F9)")
         self.act_record.setEnabled(ready or recording)
         for act in (self.act_play, self.act_play_from, self.act_play_step, self.act_dry_run,
                     self.act_demo, self.act_new, self.act_import):
@@ -1337,13 +1587,10 @@ class MainWindow(QMainWindow):
         self.macro_list.setEnabled(ready)
         self.category_tabs.setEnabled(ready)
         self.macro_search.setEnabled(ready)
-        for btn in (self.btn_new, self.btn_import, self.btn_add_macro):
-            btn.setEnabled(ready)
-        if ready:
-            self._update_macro_buttons()
-        else:
-            for btn in (self.btn_dup, self.btn_rename, self.btn_delete, self.btn_export):
-                btn.setEnabled(False)
+        self.btn_add_macro.setEnabled(ready)
+        self.library.set_ready(ready)
+        self._update_macro_buttons()
+        self._update_status()
         if state == "merekam":
             self.overlay.show_banner(
                 f"● Merekam — F9 stop · F10 jeda · {self._wait_key()} tunggu loading")

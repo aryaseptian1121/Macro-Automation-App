@@ -14,10 +14,11 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal, Slot
-from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QLabel, QMessageBox,
+from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QLabel, QMessageBox,
                                QPlainTextEdit, QPushButton, QTabBar, QVBoxLayout, QWidget)
 
 from app.storage.logger import LEVEL_LABELS, ROOT_LOGGER
+from app.ui.glass import GlassFrame
 
 LEVEL_COLORS = {
     logging.DEBUG: "#8a8a8a",
@@ -56,12 +57,11 @@ class QtLogHandler(logging.Handler):
             pass
 
 
-class LogPanel(QFrame):
+class LogPanel(GlassFrame):
     MAX_LINES = 5000
 
     def __init__(self, logs_dir: Path, parent: QWidget | None = None):
-        super().__init__(parent)
-        self.setObjectName("panel")
+        super().__init__("panel", parent)
         self.logs_dir = Path(logs_dir)
         self.records: deque[tuple[str, int]] = deque(maxlen=self.MAX_LINES)
         self._filter = FILTER_ALL
@@ -75,11 +75,11 @@ class LogPanel(QFrame):
             self.filter_tabs.addTab(label)
         self.filter_tabs.currentChanged.connect(self.set_filter)
 
-        self.export_btn = QPushButton("⇩  Export Log")
+        self.export_btn = QPushButton("⇪  Export Log")
         self.export_btn.clicked.connect(self.export_log)
-        clear_btn = QPushButton("Bersihkan")
+        clear_btn = QPushButton("🗑  Bersihkan")
         clear_btn.clicked.connect(self.clear)
-        open_btn = QPushButton("Buka folder log")
+        open_btn = QPushButton("📂  Buka folder log")
         open_btn.clicked.connect(self.open_log_folder)
 
         top = QHBoxLayout()
@@ -98,7 +98,10 @@ class LogPanel(QFrame):
         self.view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 8, 10, 10)
+        for btn in (self.export_btn, clear_btn, open_btn):
+            btn.setObjectName("btnSmall")
+        layout.setContentsMargins(16, 12, 16, 14)
+        layout.setSpacing(8)
         layout.addLayout(top)
         layout.addWidget(self.view)
 
